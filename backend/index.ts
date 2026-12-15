@@ -62,6 +62,8 @@ import { IncidentAuditHandler, IncidentNotifier } from "./handlers/IncidentTimel
 import { createSlackClientProvider } from "./slack/slackClientProvider.js";
 import { createIncidentsRouter } from "./api/incidents.routes.js";
 import { createTeamConfigRouter } from "./api/teamConfig.routes.js";
+import { identityMiddleware } from "./api/identity.middleware.js";
+import { createRestAuthenticatorFromEnv } from "./api/identityConfig.js";
 import { MongoJobStore } from "./infrastructure/MongoJobStore.js";
 import { IncidentJobModel } from "./models/IncidentOps.model.js";
 import { runIncidentJob, type IncidentJobOp } from "./slack/incidentJobs.js";
@@ -441,15 +443,39 @@ const start = async () => {
         clients: slackClients,
     });
 
-    app.use(
-      "/api/incidents",
-      createIncidentsRouter({
-        coordinator,
-        provisioningWorkflow,
-        getSlackClient: async (teamId) => (await slackClients.forTeam(teamId)) as unknown as import("./slack/SlackChannelManager.js").ChannelClientLike,
-      }),
-    );
-    app.use("/api/team", createTeamConfigRouter({ membership }));
+    // =====================================================================
+    // REST API Identity Resolution Startup Guard (fail closed)
+    // =====================================================================
+    // Production identity can ONLY come from a verified source: the signed
+    // gateway identity assertion authenticator. Startup fails unless it is
+    // fully configured (GATEWAY_ASSERTION_ISSUER / _AUDIENCE / _SECRET).
+    // Development header authentication is never accepted in production;
+    // outside production it remains opt-in via ALLOW_DEV_AUTH_HEADERS=true
+    // (enforced by the identity middleware).
+    const restAuthenticator = createRestAuthenticatorFromEnv(process.env);
+    if (restAuthenticator) {
+      console.log("✓ REST Identity: signed gateway assertion authenticator configured");
+    } else {
+      console.warn("⚠ REST Identity: no authenticator configured — dev/test header auth only (ALLOW_DEV_AUTH_HEADERS=true, non-production)");
+    }
+
+    // Apply centralized identity middleware to REST API routes.
+    // With the authenticator present it resolves identity exclusively from
+    // the signed assertion (x-user-id / x-team-id / x-correlation-id remain
+    // the canonical request conventions; forwarded identity headers must
+    // match the authenticated claims).
+    // /healthz is intentionally public and not under /api, so it's not affected.
+    const identity = identityMiddleware({
+      required: true,
+      ...(restAuthenticator ? { authenticator: restAuthenticator } : {}),
+    });
+
+    app.use("/api/incidents", identity, createIncidentsRouter({
+      coordinator,
+      provisioningWorkflow,
+      getSlackClient: async (teamId) => (await slackClients.forTeam(teamId)) as unknown as import("./slack/SlackChannelManager.js").ChannelClientLike,
+    }));
+    app.use("/api/team", identity, createTeamConfigRouter({ membership }));
 
     // Crash recovery BEFORE accepting traffic: reclaim the previous
     // process's leases immediately, then sweep periodically for jobs

@@ -25,3 +25,7 @@ if (testUri) {
     );
   }
 }
+
+// Enable dev auth headers for tests - tests rely on header-based identity resolution
+// in a controlled environment where no real gateway proxy is present.
+process.env.ALLOW_DEV_AUTH_HEADERS = "true";

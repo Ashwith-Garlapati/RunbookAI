@@ -2,9 +2,10 @@
  * REST API - incident coordination endpoints.
  *
  * Conventions: JSON in/out, team scoping on every route, server-side auth via
- * IncidentCoordinator (never direct DB). Identity headers (x-team-id /
- * x-user-id) are a development stand-in — production must sit behind the
- * Slack-verified gateway or workspace SSO (see header comment).
+ * IncidentCoordinator (never direct DB). Identity is resolved by the
+ * centralized identity middleware (see api/identity.middleware.ts).
+ * The middleware enforces the trust boundary: headers are only trusted when
+ * the request comes through a verified gateway/proxy.
  */
 
 import { Router, type Request, type Response } from "express";
@@ -18,7 +19,8 @@ import { IncidentAuthorizationError } from "../domains/incident/IncidentPermissi
 import { IncidentVersionConflictError } from "../domains/incident/IncidentRepository.js";
 import type { ProvisioningResult } from "../domains/incident/IncidentProvisioningWorkflow.js";
 import type { ChannelClientLike } from "../slack/SlackChannelManager.js";
-import { newCorrelationId, logger } from "../observability/logger.js";
+import { logger } from "../observability/logger.js";
+import { getRequestIdentity } from "./identity.middleware.js";
 
 export interface IncidentsApiDeps {
   coordinator: IncidentCoordinator;
@@ -49,23 +51,21 @@ export interface IncidentsApiDeps {
   };
 }
 
-interface Authed {
+function serialize(incident: Incident): Record<string, unknown> {
+  return { ...incident };
+}
+
+function toCoordinatorContext(req: Request): {
   teamId: string;
   actor: string;
   correlationId: string;
-}
-
-function auth(req: Request): Authed {
-  const teamId = String(req.header("x-team-id") ?? "");
-  const actor = String(req.header("x-user-id") ?? "");
-  if (!teamId || !actor) {
-    throw Object.assign(new Error("Missing x-team-id / x-user-id"), { status: 401 });
-  }
-  return { teamId, actor, correlationId: newCorrelationId() };
-}
-
-function serialize(incident: Incident): Record<string, unknown> {
-  return { ...incident };
+} {
+  const identity = getRequestIdentity(req);
+  return {
+    teamId: identity.teamId,
+    actor: identity.userId,
+    correlationId: identity.correlationId,
+  };
 }
 
 export function createIncidentsRouter(deps: IncidentsApiDeps): Router {
@@ -105,7 +105,7 @@ export function createIncidentsRouter(deps: IncidentsApiDeps): Router {
 
   router.post("/", async (req: Request, res: Response) => {
     try {
-      const a = auth(req);
+      const a = toCoordinatorContext(req);
       const {
         title,
         description,
@@ -255,7 +255,7 @@ export function createIncidentsRouter(deps: IncidentsApiDeps): Router {
 
   router.get("/", async (req: Request, res: Response) => {
     try {
-      const a = auth(req);
+      const a = toCoordinatorContext(req);
       const incidents = await coordinator.listOpen(a.teamId);
       res.json(incidents.map((i) => serialize(i as unknown as Parameters<typeof serialize>[0])));
     } catch (error) {
@@ -263,8 +263,8 @@ export function createIncidentsRouter(deps: IncidentsApiDeps): Router {
     }
   });
 
-  const load = async (req: Request): Promise<{ a: Authed; id: string }> => {
-    const a = auth(req);
+  const load = async (req: Request): Promise<{ a: ReturnType<typeof toCoordinatorContext>; id: string }> => {
+    const a = toCoordinatorContext(req);
     const id = String(req.params.id ?? "");
     if (!id) throw Object.assign(new Error("Missing id"), { status: 400 });
     return { a, id };

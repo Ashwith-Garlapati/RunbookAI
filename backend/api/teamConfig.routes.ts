@@ -2,7 +2,7 @@
  * REST API - per-workspace team configuration.
  *
  * Currently: default Incident Commander (provisional assignment at declare).
- * Auth: same header convention as incidents routes (x-team-id/x-user-id);
+ * Auth: identity resolved by centralized identity middleware (x-team-id/x-user-id);
  * writes require owner/admin (server-side, via membership resolver).
  */
 
@@ -12,9 +12,19 @@ import InstallationModel from "../models/Installation.model.js";
 import type { IMembershipResolver } from "../domains/incident/IncidentRepository.js";
 import { MembershipLevel, levelAtLeast } from "../domains/incident/IncidentRoles.js";
 import { newCorrelationId, logger } from "../observability/logger.js";
+import { getRequestIdentity } from "./identity.middleware.js";
 
 export interface TeamConfigApiDeps {
   membership: IMembershipResolver;
+}
+
+function toContext(req: Request): { teamId: string; userId: string; correlationId: string } {
+  const identity = getRequestIdentity(req);
+  return {
+    teamId: identity.teamId,
+    userId: identity.userId,
+    correlationId: identity.correlationId,
+  };
 }
 
 export function createTeamConfigRouter(deps: TeamConfigApiDeps): Router {
@@ -22,14 +32,9 @@ export function createTeamConfigRouter(deps: TeamConfigApiDeps): Router {
 
   router.get("/config", async (req: Request, res: Response) => {
     try {
-      const teamId = String(req.header("x-team-id") ?? "");
-      const userId = String(req.header("x-user-id") ?? "");
-      if (!teamId || !userId) {
-        res.status(401).json({ error: "unauthorized" });
-        return;
-      }
-      const doc = await InstallationModel.findOne({ teamId }).lean();
-      res.json({ teamId, defaultCommanderId: doc?.defaultCommanderId ?? doc?.defaultLeadId ?? null });
+      const ctx = toContext(req);
+      const doc = await InstallationModel.findOne({ teamId: ctx.teamId }).lean();
+      res.json({ teamId: ctx.teamId, defaultCommanderId: doc?.defaultCommanderId ?? doc?.defaultLeadId ?? null });
     } catch (error) {
       logger.error("TeamConfigApi", "Failed", { reason: error instanceof Error ? error.message : String(error) });
       res.status(500).json({ error: "internal error" });
@@ -38,13 +43,8 @@ export function createTeamConfigRouter(deps: TeamConfigApiDeps): Router {
 
   const putDefaultCommander = async (req: Request, res: Response): Promise<void> => {
     try {
-      const teamId = String(req.header("x-team-id") ?? "");
-      const userId = String(req.header("x-user-id") ?? "");
-      if (!teamId || !userId) {
-        res.status(401).json({ error: "unauthorized" });
-        return;
-      }
-      const level = await deps.membership.resolveLevel(teamId, userId);
+      const ctx = toContext(req);
+      const level = await deps.membership.resolveLevel(ctx.teamId, ctx.userId);
       if (!levelAtLeast(level, MembershipLevel.Admin)) {
         res.status(403).json({ error: "forbidden" });
         return;
@@ -56,7 +56,7 @@ export function createTeamConfigRouter(deps: TeamConfigApiDeps): Router {
         return;
       }
       const doc = await InstallationModel.findOneAndUpdate(
-        { teamId },
+        { teamId: ctx.teamId },
         { $set: { defaultCommanderId: nextId } },
         { returnDocument: "after" },
       );
@@ -64,7 +64,7 @@ export function createTeamConfigRouter(deps: TeamConfigApiDeps): Router {
         res.status(404).json({ error: "installation not found" });
         return;
       }
-      res.json({ teamId, defaultCommanderId: nextId, correlationId: newCorrelationId() });
+      res.json({ teamId: ctx.teamId, defaultCommanderId: nextId, correlationId: ctx.correlationId });
     } catch (error) {
       logger.error("TeamConfigApi", "Failed", { reason: error instanceof Error ? error.message : String(error) });
       res.status(500).json({ error: "internal error" });
