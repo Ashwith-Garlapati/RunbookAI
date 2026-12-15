@@ -9,22 +9,98 @@ import type { Trigger } from "../investigation/Trigger.js";
 import type { InvestigationId, TriggerId } from "../investigation/types.js";
 
 /**
- * Result of dispatching a trigger to create an investigation.
+ * Explicit result kinds for trigger dispatch.
+ * Replaces ambiguous empty investigationId with clear semantics.
  */
-export interface TriggerDispatchResult {
-  readonly investigationId: InvestigationId;
+export type TriggerDispatchResultKind =
+  | "CREATED"                    // New investigation created
+  | "EXISTING_IDEMPOTENT_RESULT" // Idempotent duplicate delivery returned existing investigation
+  | "DUPLICATE_IN_PROGRESS"      // Another request is already processing this trigger
+  | "REJECTED"                   // Trigger rejected (validation, authorization, etc.)
+  | "FAILED";                    // Unexpected error
+
+/**
+ * Base result fields common to all outcomes.
+ */
+interface BaseTriggerDispatchResult {
+  readonly kind: TriggerDispatchResultKind;
   readonly triggerId: TriggerId;
-  readonly status: string;
   readonly triggerSource: string;
   readonly triggerType: string;
-  readonly success: boolean;
-  readonly error?: string;
-  /** True when an existing investigation was reused instead of created. */
-  readonly associated?: boolean;
-  /** How the investigation was resolved for this trigger. */
-  readonly association?: "thread" | "channel" | "recent_user" | "created" | "multiple";
-  /** Candidate investigations when the user must choose (association = "multiple"). */
+}
+
+/**
+ * Result when a new investigation was created.
+ */
+export interface TriggerDispatchCreated extends BaseTriggerDispatchResult {
+  readonly kind: "CREATED";
+  readonly investigationId: InvestigationId;
+  readonly status: string;
+}
+
+/**
+ * Result when an existing investigation was reused (idempotent delivery).
+ */
+export interface TriggerDispatchExistingIdempotent extends BaseTriggerDispatchResult {
+  readonly kind: "EXISTING_IDEMPOTENT_RESULT";
+  readonly investigationId: InvestigationId;
+  readonly status: string;
+}
+
+/**
+ * Result when a duplicate trigger is already being processed (race condition).
+ */
+export interface TriggerDispatchDuplicateInProgress extends BaseTriggerDispatchResult {
+  readonly kind: "DUPLICATE_IN_PROGRESS";
+  readonly investigationId?: InvestigationId;
+  readonly status?: string;
+}
+
+/**
+ * Result when trigger was rejected (validation, auth, etc.).
+ */
+export interface TriggerDispatchRejected extends BaseTriggerDispatchResult {
+  readonly kind: "REJECTED";
+  readonly error: string;
+  readonly investigationId?: never;
+  readonly status?: never;
+  /** Candidate investigations when user must choose (only for "multiple" rejection reason). */
   readonly candidates?: readonly CandidateInvestigation[];
+}
+
+/**
+ * Result when an unexpected error occurred.
+ */
+export interface TriggerDispatchFailed extends BaseTriggerDispatchResult {
+  readonly kind: "FAILED";
+  readonly error: string;
+  readonly investigationId?: never;
+  readonly status?: never;
+}
+
+/**
+ * Result of dispatching a trigger to create an investigation.
+ * Discriminated union with explicit result kinds.
+ */
+export type TriggerDispatchResult =
+  | TriggerDispatchCreated
+  | TriggerDispatchExistingIdempotent
+  | TriggerDispatchDuplicateInProgress
+  | TriggerDispatchRejected
+  | TriggerDispatchFailed;
+
+/**
+ * Type guard to check if result indicates a successfully acquired investigation.
+ */
+export function isSuccessfulDispatch(result: TriggerDispatchResult): result is TriggerDispatchCreated | TriggerDispatchExistingIdempotent {
+  return result.kind === "CREATED" || result.kind === "EXISTING_IDEMPOTENT_RESULT";
+}
+
+/**
+ * Type guard to check if result indicates an investigation ID is available.
+ */
+export function hasInvestigationId(result: TriggerDispatchResult): result is TriggerDispatchCreated | TriggerDispatchExistingIdempotent | TriggerDispatchDuplicateInProgress {
+  return "investigationId" in result && result.investigationId !== undefined;
 }
 
 /**
@@ -83,9 +159,9 @@ export interface ITriggerFactory {
 export interface ITriggerDispatcher {
   /**
    * Dispatches a trigger to create an investigation.
-   * Returns the dispatch result with investigation ID.
+   * Returns the dispatch result with explicit result kind and investigation ID.
    */
-  dispatch(trigger: Trigger): Promise<TriggerDispatchResult>;
+  dispatch(trigger: Trigger, options?: { associate?: boolean }): Promise<TriggerDispatchResult>;
 }
 
 /**

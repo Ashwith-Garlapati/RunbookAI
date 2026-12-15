@@ -9,7 +9,7 @@
  * provided, events are also persisted to MongoDB.
  */
 
-import type { InvestigationId } from "./types.js";
+import type { InvestigationId, TimelineEventId } from "./types.js";
 import type { IDomainEvent } from "./interfaces.js";
 import type { TimelineEventType } from "./TimelineEventType.js";
 import { TimelineEvent } from "./TimelineEvent.js";
@@ -28,6 +28,52 @@ export class TimelineService {
   }
 
   /**
+   * Records an event with a stable per-investigation identity. This is used
+   * for lifecycle facts such as "investigation created" where concurrent
+   * retries and crash recovery must converge on the same timeline row.
+   * The deterministic event ID is protected by MongoDB's `_id` uniqueness.
+   */
+  async recordIdempotent(
+    params: {
+      investigationId: InvestigationId;
+      type: TimelineEventType;
+      description: string;
+      metadata?: Record<string, unknown>;
+    },
+    identity: string,
+  ): Promise<TimelineEvent> {
+    const normalizedIdentity = identity.trim();
+    if (!normalizedIdentity) throw new Error("Timeline idempotency identity is required");
+
+    const eventId = `${params.investigationId}:${normalizedIdentity}` as TimelineEventId;
+    const cached = (this._events.get(params.investigationId) ?? []).find((event) => event.id === eventId);
+    if (cached) return cached;
+
+    const event = TimelineEvent.create({ ...params, id: eventId });
+    if (this._repository) {
+      try {
+        await this._repository.create(event);
+      } catch (error) {
+        // A concurrent writer may have inserted the same deterministic event
+        // first. Only treat the error as a replay when that exact row exists.
+        let persisted: TimelineEvent[];
+        try {
+          persisted = await this._repository.findByInvestigationId(params.investigationId);
+        } catch {
+          throw error;
+        }
+        const winner = persisted.find((candidate) => candidate.id === eventId);
+        if (!winner) throw error;
+        this.cacheEvent(winner);
+        return winner;
+      }
+    }
+
+    this.cacheEvent(event);
+    return event;
+  }
+
+  /**
    * Records a new timeline entry for an investigation.
    * Returns the created TimelineEvent for reference attachment.
    */
@@ -38,9 +84,7 @@ export class TimelineService {
     metadata?: Record<string, unknown>;
   }): TimelineEvent {
     const event = TimelineEvent.create(params);
-    const events = this._events.get(params.investigationId) ?? [];
-    events.push(event);
-    this._events.set(params.investigationId, events);
+    this.cacheEvent(event);
 
     if (this._repository) {
       this._repository.create(event).catch((err) => {
@@ -79,6 +123,15 @@ export class TimelineService {
     return this._events.get(investigationId) ?? [];
   }
 
+  private cacheEvent(event: TimelineEvent): void {
+    const events = this._events.get(event.investigationId) ?? [];
+    if (!events.some((existing) => existing.id === event.id)) {
+      events.push(event);
+      events.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+    }
+    this._events.set(event.investigationId, events);
+  }
+
   /**
    * Loads persisted timeline events from the repository into the cache.
    * Merges by event ID (no duplicates) and sorts chronologically.
@@ -89,17 +142,8 @@ export class TimelineService {
       return this.getTimeline(investigationId);
     }
     const persisted = await this._repository.findByInvestigationId(investigationId);
-    const cached = this._events.get(investigationId) ?? [];
-    const seen = new Set(cached.map((e) => e.id));
-    for (const event of persisted) {
-      if (!seen.has(event.id)) {
-        cached.push(event);
-        seen.add(event.id);
-      }
-    }
-    cached.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
-    this._events.set(investigationId, cached);
-    return cached;
+    for (const event of persisted) this.cacheEvent(event);
+    return this._events.get(investigationId) ?? [];
   }
 
   /**

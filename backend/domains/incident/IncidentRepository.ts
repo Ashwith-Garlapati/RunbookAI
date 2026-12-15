@@ -8,6 +8,14 @@ import type { Incident } from "./Incident.js";
 import type { IncidentId, TeamId, SlackChannelId, SlackUserId, IdempotencyKey } from "./types.js";
 import { MembershipLevel, IncidentRole } from "./IncidentRoles.js";
 
+/**
+ * Result of linking an external identity to an incident.
+ */
+export type ExternalIdentityLinkResult =
+  | { kind: "linked"; incidentId: IncidentId }                    // New link created
+  | { kind: "already_linked"; incidentId: IncidentId }           // Idempotent: same incident already owns it
+  | { kind: "conflict"; incidentId: IncidentId; existingInternalIncidentId: IncidentId }; // Different incident owns it
+
 export interface IIncidentRepository {
   create(incident: Incident): Promise<Incident>;
   update(incident: Incident): Promise<Incident>;
@@ -18,6 +26,38 @@ export interface IIncidentRepository {
   listByTeam(teamId: TeamId, limit?: number): Promise<Incident[]>;
   /** Optional: links a declare idempotency key for findByIdempotencyKey. */
   linkIdempotencyKey?(incidentId: IncidentId, key: IdempotencyKey): Promise<void>;
+  /** Links an external identity to an incident. Enforces uniqueness. */
+  linkExternalIdentity(params: {
+    teamId: TeamId;
+    provider: string;
+    providerAccountId: string;
+    externalIncidentId: string;
+    internalIncidentId: IncidentId;
+    metadata?: Record<string, unknown>;
+  }): Promise<ExternalIdentityLinkResult>;
+  /** Unlinks an external identity from an incident. */
+  unlinkExternalIdentity(params: {
+    teamId: TeamId;
+    provider: string;
+    providerAccountId: string;
+    externalIncidentId: string;
+    internalIncidentId: IncidentId;
+  }): Promise<boolean>;
+  /** Finds the incident ID linked to an external identity. */
+  findIncidentByExternalIdentity(params: {
+    teamId: TeamId;
+    provider: string;
+    providerAccountId: string;
+    externalIncidentId: string;
+  }): Promise<IncidentId | null>;
+  /** Lists all external identities for an incident. */
+  listExternalIdentities(teamId: TeamId, incidentId: IncidentId): Promise<Array<{
+    provider: string;
+    providerAccountId: string;
+    externalIncidentId: string;
+    linkedAt: Date;
+    metadata: Record<string, unknown>;
+  }>>;
 }
 
 /**
@@ -64,8 +104,17 @@ export interface IIdempotencyStore {
   /**
    * Atomically claims a key. Returns true when this caller owns the key
    * (first delivery), false when it was already claimed (duplicate).
+   *
+   * `options.staleAfterMs` lets a caller reclaim a key whose owner died
+   * before recording the result (e.g. a process crash between claim and
+   * persistence). Callers that need permanent delivery dedupe omit it.
    */
-  claim(teamId: TeamId, key: IdempotencyKey, ttlSeconds?: number): Promise<boolean>;
+  claim(
+    teamId: TeamId,
+    key: IdempotencyKey,
+    ttlSeconds?: number,
+    options?: { staleAfterMs?: number },
+  ): Promise<boolean>;
   release(teamId: TeamId, key: IdempotencyKey): Promise<void>;
 }
 

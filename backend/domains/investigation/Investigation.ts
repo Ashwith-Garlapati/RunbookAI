@@ -67,6 +67,10 @@ export interface InvestigationProps {
   readonly reportId?: ReportId | undefined;
   readonly timelineEventIds: TimelineEventId[];
   readonly metadata: Record<string, unknown>;
+  /** Explicit link to the incident this investigation belongs to (for primary investigations). */
+  readonly incidentId?: string;
+  /** Optimistic concurrency control version. Legacy documents have version 0. */
+  readonly version: number;
 }
 
 // --- Factory Parameters (for create()) ---
@@ -81,6 +85,12 @@ export interface CreateInvestigationParams {
   readonly affectedServices?: ServiceName[];
   readonly tags?: Tag[];
   readonly metadata?: Record<string, unknown>;
+  /** Explicit link to the incident this investigation belongs to (for primary investigations). */
+  readonly incidentId?: string;
+  /** Optional idempotency key to prevent duplicate investigation creation on retry. */
+  readonly idempotencyKey?: string;
+  /** Optional fingerprint derived from request params to detect conflicting payloads. */
+  readonly requestFingerprint?: string;
 }
 
 // --- Aggregate Root ---
@@ -115,6 +125,10 @@ export class Investigation {
   private _reportId: ReportId | undefined;
   private _timelineEventIds: TimelineEventId[];
   private _metadata: Record<string, unknown>;
+  /** Explicit link to the incident this investigation belongs to (for primary investigations). */
+  private _incidentId: string | undefined;
+  /** Optimistic concurrency control version. Incremented on every successful mutation. */
+  private _version: number;
 
   private constructor(props: InvestigationProps) {
     this.id = props.id;
@@ -141,6 +155,8 @@ export class Investigation {
     this._reportId = props.reportId;
     this._timelineEventIds = [...props.timelineEventIds];
     this._metadata = { ...props.metadata };
+    this._incidentId = props.incidentId;
+    this._version = props.version ?? 0; // Legacy documents default to 0
   }
 
   // ===========================
@@ -153,6 +169,13 @@ export class Investigation {
    */
   static create(params: CreateInvestigationParams): Investigation {
     const now = new Date();
+    const metadata = { ...(params.metadata ?? {}) };
+    if (params.idempotencyKey) {
+      metadata.idempotencyKey = params.idempotencyKey;
+    }
+    if (params.requestFingerprint) {
+      metadata.requestFingerprint = params.requestFingerprint;
+    }
     const investigation = new Investigation({
       id: randomUUID(),
       organizationId: params.organizationId,
@@ -169,13 +192,16 @@ export class Investigation {
       evidenceIds: [],
       findingIds: [],
       timelineEventIds: [],
-      metadata: params.metadata ?? {},
+      metadata,
+      ...(params.incidentId ? { incidentId: params.incidentId } : {}),
+      version: 1,
     });
 
     investigation.emitEvent("InvestigationCreated", {
       title: params.title,
       severity: params.severity,
       trigger: params.trigger,
+      ...(params.incidentId ? { incidentId: params.incidentId } : {}),
     });
 
     return investigation;
@@ -267,6 +293,21 @@ export class Investigation {
 
   get metadata(): Readonly<Record<string, unknown>> {
     return this._metadata;
+  }
+
+  /** Explicit link to the incident this investigation belongs to (for primary investigations). */
+  get incidentId(): string | undefined {
+    return this._incidentId;
+  }
+
+  /** Optimistic concurrency control version. Incremented on every successful mutation. */
+  get version(): number {
+    return this._version;
+  }
+
+  /** Internal: sets version after successful persistence. Used by repository. */
+  _setVersion(v: number): void {
+    this._version = v;
   }
 
   // ===========================
@@ -409,12 +450,21 @@ export class Investigation {
   /**
    * Links a finding to this investigation.
    * Emits a FindingAdded event. Duplicate IDs are ignored.
+   *
+   * `details` carries the human-readable finding fields so event-driven
+   * consumers (TimelineHandler) can build the exact same timeline row as the
+   * synchronous service fast path after a crash-recovery replay.
    */
-  addFinding(findingId: FindingId): void {
+  addFinding(
+    findingId: FindingId,
+    details?: { readonly title?: string; readonly confidence?: number },
+  ): void {
     if (!this._findingIds.includes(findingId)) {
       this._findingIds.push(findingId);
       this.emitEvent("FindingAdded", {
         findingId,
+        ...(details?.title !== undefined ? { title: details.title } : {}),
+        ...(details?.confidence !== undefined ? { confidence: details.confidence } : {}),
       });
     }
   }
@@ -467,6 +517,7 @@ export class Investigation {
     readonly threadTs?: string;
     readonly rootMessageTs?: string;
     readonly userId?: string;
+    readonly level?: string;
   }): void {
     const teamId = context.teamId ?? "";
     const channelId = context.channelId ?? "";
@@ -490,6 +541,7 @@ export class Investigation {
         threadTs,
         rootMessageTs: context.rootMessageTs ?? "",
         userId: context.userId ?? this.createdBy,
+        ...(context.level !== undefined ? { level: context.level } : {}),
       });
     }
   }
@@ -518,7 +570,7 @@ export class Investigation {
    */
   updateMetadata(key: string, value: unknown): void {
     this._metadata[key] = value;
-    this._updatedAt = new Date();
+    this.emitEvent("MetadataUpdated", { key, value });
   }
 
   /**
@@ -541,6 +593,14 @@ export class Investigation {
   // ===========================
   //  Event Management
   // ===========================
+
+  /**
+   * Returns all uncommitted domain events WITHOUT clearing the internal buffer.
+   * Used for durable pending event storage before publish.
+   */
+  peekEvents(): InvestigationDomainEvent[] {
+    return [...this._events];
+  }
 
   /**
    * Pulls all uncommitted domain events and clears the internal buffer.
@@ -567,7 +627,6 @@ export class Investigation {
 
     const previousStatus = this._status;
     this._status = nextStatus;
-    this._updatedAt = new Date();
 
     this.emitEvent("StatusChanged", {
       from: previousStatus,
@@ -577,17 +636,40 @@ export class Investigation {
 
   /**
    * Internal helper to emit domain events with consistent structure.
+   *
+   * Does NOT mutate `_version`: the repository owns the persisted OCC version
+   * and advances it only after a successful write. The event therefore carries
+   * the version the write WILL persist: 1 for creation, loaded version + 1 for
+   * every mutation.
+   *
+   * `eventId` ends with the batch position (unique per event). `index` is the
+   * position among events of the SAME type in this batch, so two same-kind
+   * events in one version get distinct timeline identities while an unrelated
+   * earlier event does not shift them.
    */
   private emitEvent(
     eventType: InvestigationDomainEvent["eventType"],
     payload: Record<string, unknown>,
   ): void {
+    this._updatedAt = new Date();
+    const isCreation =
+      eventType === "InvestigationCreated" && this._version === 1 && this._events.length === 0;
+    const eventVersion = isCreation ? 1 : this._version + 1;
+    // Unique per event: batch position.
+    const batchIndex = this._events.length;
+    // Identity-relevant: position among same-kind events in this batch, so an
+    // unrelated earlier event (StatusChanged before InvestigationResolved)
+    // does not shift the identity.
+    const kindIndex = this._events.filter((event) => event.eventType === eventType).length;
+
     this._events.push({
-      eventId: randomUUID(),
+      eventId: `${this.id}:${eventVersion}:${batchIndex}`,
       eventType,
       occurredAt: new Date(),
       investigationId: this.id,
       payload,
+      version: eventVersion,
+      index: kindIndex,
     } as InvestigationDomainEvent);
   }
 }

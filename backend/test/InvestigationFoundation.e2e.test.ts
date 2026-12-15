@@ -24,6 +24,7 @@ import { Trigger } from "../domains/investigation/Trigger.js";
 import { TriggerSource } from "../domains/investigation/TriggerSource.js";
 import { TriggerType } from "../domains/investigation/TriggerType.js";
 import { EvidenceSource } from "../domains/investigation/EvidenceSource.js";
+import { InMemoryInvestigationRepository } from "./support/InMemoryInvestigationRepository.js";
 import type { EvidenceItem } from "../domains/investigation/EvidenceItem.js";
 import type { IEvidenceRepository } from "../domains/investigation/RepositoryInterfaces.js";
 import { SlackEvidenceCollector } from "../services/slackEvidenceCollector.js";
@@ -77,30 +78,9 @@ const eventBus = {
 };
 
 function investigationRepo(): IInvestigationRepository & { items: Map<string, Investigation> } {
-  const items = new Map<string, Investigation>();
-  const all = () => [...items.values()];
-  return {
-    items,
-    create: async (i) => {
-      items.set(i.id, i);
-      return i;
-    },
-    update: async (i) => {
-      items.set(i.id, i);
-      return i;
-    },
-    findById: async (id) => items.get(id) ?? null,
-    findByStatus: async () => [],
-    findActive: async () => all(),
-    findBySlackChannel: async () => [],
-    findReusableBySlackThread: async () => [],
-    findReusableBySlackChannel: async () => [],
-    findByReusableSlackUser: async () => [],
-    findCompleted: async () => [],
-    delete: async (id) => {
-      items.delete(id);
-    },
-  };
+  const repo = new InMemoryInvestigationRepository();
+  repo.findActive.mockImplementation(async () => [...repo.items.values()]);
+  return repo;
 }
 
 function evidenceRepo(): IEvidenceRepository & { docs: EvidenceItem[] } {

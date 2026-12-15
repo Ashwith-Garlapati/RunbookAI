@@ -24,6 +24,7 @@ import {
 import { MongoInvestigationRepository } from "./infrastructure/MongoInvestigationRepository.js";
 import { MongoTimelineRepository } from "./infrastructure/MongoTimelineRepository.js";
 import { InProcessEventBus } from "./infrastructure/InProcessEventBus.js";
+import { InvestigationOutboxRelay } from "./infrastructure/InvestigationOutboxRelay.js";
 import { InvestigationService } from "./domains/investigation/InvestigationService.js";
 import { TimelineService } from "./domains/investigation/TimelineService.js";
 import { AuditEventHandler } from "./handlers/AuditEventHandler.js";
@@ -48,6 +49,10 @@ import { IncidentBus } from "./domains/incident/IncidentBus.js";
 import { IncidentCoordinator } from "./domains/incident/IncidentCoordinator.js";
 import { DefaultMembershipResolver } from "./domains/incident/IncidentRepository.js";
 import { MongoIncidentRepository, MongoIdempotencyStore } from "./infrastructure/MongoIncidentRepository.js";
+import { IncidentProvisioningWorkflow } from "./domains/incident/IncidentProvisioningWorkflow.js";
+import { MongoProvisioningWorkflowRepository, WorkflowModel } from "./infrastructure/MongoProvisioningWorkflowRepository.js";
+import { MongoProvisioningLeaseStore } from "./infrastructure/MongoProvisioningLeaseStore.js";
+import { ProvisioningLeaseModel } from "./models/ProvisioningLease.model.js";
 import { SlackGateway, startRecoveryLoop } from "./slack/SlackGateway.js";
 import { registerIncidentSlackHandlers } from "./slack/IncidentSlackHandlers.js";
 import { registerSlackEvidenceIngest } from "./slack/slackEvidenceIngest.js";
@@ -64,7 +69,9 @@ import { startUpdateReminderLoop } from "./slack/updateReminder.js";
 import { encryptToken, decryptToken } from "./slack/tokenCrypto.js";
 import { createSlackAuthorize } from "./slack/slackAuthorize.js";
 import { IncidentModel } from "./models/Incident.model.js";
+import { InvestigationModel } from "./models/Investigation.model.js";
 import { SlackProcessedEventModel, AuditLogModel } from "./models/IncidentOps.model.js";
+import { ExternalIncidentIdentityModel } from "./models/ExternalIncidentIdentity.model.js";
 
 dotenv.config();
 
@@ -144,7 +151,7 @@ const expressReceiver = new ExpressReceiver({
                         botId: installation.bot?.id,
                     },
                 },
-                { upsert: true, new: true }
+                { upsert: true, returnDocument: "after" }
             );
             console.log(`Workspace Installed: ${installation.team?.name}`);
         },
@@ -253,7 +260,8 @@ const start = async () => {
     const timelineRepo = new MongoTimelineRepository();
 
     // ---- Event Bus ----
-    const eventBus = new InProcessEventBus();
+    const inProcessBus = new InProcessEventBus({ throwOnHandlerError: true });
+
     const timelineService = new TimelineService(timelineRepo);
 
     // ---- Event Handlers ----
@@ -261,17 +269,33 @@ const start = async () => {
     const loggingHandler = new LoggingHandler();
     const timelineHandler = new TimelineHandler(timelineService);
 
-    eventBus.subscribe("*", auditHandler);
-    eventBus.subscribe("*", loggingHandler);
-    eventBus.subscribe("*", timelineHandler);
+    // Subscribe to the in-process bus
+    inProcessBus.subscribe("*", auditHandler);
+    inProcessBus.subscribe("*", loggingHandler);
+    inProcessBus.subscribe("*", timelineHandler);
+
+    // ---- Outbox Relay ----
+    // Repairs the write-then-publish window. A 5s grace window lets the
+    // service fast path deliver before the relay claims an event.
+    const outboxRelay = new InvestigationOutboxRelay(inProcessBus, investigationRepo, {
+      graceMs: 5000,
+      maxAttempts: 5,
+      intervalMs: 1000,
+      batchSize: 25,
+      leaseMs: 30_000,
+    });
 
     console.log("✓ Event Bus Initialized");
+    console.log("✓ Outbox Relay Initialized");
+
+    // ---- Idempotency store (must be declared early for TriggerDispatcher) ----
+    const idempotencyStore = new MongoIdempotencyStore();
 
     // ---- Investigation Domain ----
     const investigationService = new InvestigationService(
-        investigationRepo,
-        eventBus,
-        timelineService,
+      investigationRepo,
+      inProcessBus,
+      timelineService,
     );
 
     console.log("✓ Investigation Domain Initialized");
@@ -290,7 +314,8 @@ const start = async () => {
 
     const triggerValidator = new TriggerValidator();
     const triggerFactory = new TriggerFactory(triggerValidator);
-    const triggerDispatcher = new TriggerDispatcher(investigationService);
+    // Pass idempotency store for Slack delivery deduplication
+    const triggerDispatcher = new TriggerDispatcher(investigationService, idempotencyStore);
 
     console.log("✓ Trigger Layer Initialized");
 
@@ -336,19 +361,38 @@ const start = async () => {
     // =====================================================================
     // Incident Coordination Layer (deterministic, no AI)
     // =====================================================================
-    await IncidentModel.ensureIndexes().catch((e) => console.warn("Incident index ensure failed:", e));
-    await SlackProcessedEventModel.ensureIndexes().catch((e) => console.warn("Processed-event index ensure failed:", e));
+    // These indexes enforce critical identity/idempotency invariants. Do not
+    // continue startup if MongoDB cannot create or verify them.
+    await IncidentModel.ensureIndexes();
+    await InvestigationModel.ensureIndexes();
+    await SlackProcessedEventModel.ensureIndexes();
     await AuditLogModel.ensureIndexes().catch((e) => console.warn("Audit index ensure failed:", e));
     await IncidentJobModel.ensureIndexes().catch((e) => console.warn("Job index ensure failed:", e));
+    await ExternalIncidentIdentityModel.ensureIndexes();
+    await WorkflowModel.ensureIndexes();
+    await ProvisioningLeaseModel.ensureIndexes();
+
+    // Start the outbox relay only after the relay claim index exists.
+    outboxRelay.start();
 
     const incidentRepo = new MongoIncidentRepository();
-    const idempotencyStore = new MongoIdempotencyStore();
     const membership = new DefaultMembershipResolver(
         (process.env.INCIDENT_OWNERS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
         (process.env.INCIDENT_ADMINS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     );
     const incidentBus = new IncidentBus();
     const coordinator = new IncidentCoordinator(incidentRepo, incidentBus, idempotencyStore, membership);
+
+    // ---- Incident Provisioning Workflow (unified entry point for all sources) ----
+    const workflowRepo = new MongoProvisioningWorkflowRepository();
+    const provisioningLeaseStore = new MongoProvisioningLeaseStore();
+    const provisioningWorkflow = new IncidentProvisioningWorkflow(
+      coordinator,
+      investigationService,
+      workflowRepo,
+      provisioningLeaseStore,
+      membership,
+    );
 
     // Per-workspace authorized Slack clients. bolt.client at startup carries
     // no token under Socket Mode (custom authorize), so background and
@@ -377,7 +421,7 @@ const start = async () => {
     // ---- Investigation incident card (update on resolve, unpin on runbook) ----
     // Event-driven like everything else; resolves its own workspace client
     // per event (the startup-global bolt.client carries no Socket Mode token).
-    eventBus.subscribe("*", new SlackCardHandler(slackClients, investigationService));
+    inProcessBus.subscribe("*", new SlackCardHandler(slackClients, investigationService));
     console.log("✓ Investigation Card Handler Initialized");
 
     registerIncidentSlackHandlers(bolt, {
@@ -386,6 +430,7 @@ const start = async () => {
         jobs: incidentJobCtx,
         membership,
         resolveDefaultCommander,
+        provisioningWorkflow,
     });
 
     // Slack evidence live ingest (same Bolt app, channel-scoped, investigation-gated).
@@ -396,7 +441,14 @@ const start = async () => {
         clients: slackClients,
     });
 
-    app.use("/api/incidents", createIncidentsRouter({ coordinator }));
+    app.use(
+      "/api/incidents",
+      createIncidentsRouter({
+        coordinator,
+        provisioningWorkflow,
+        getSlackClient: async (teamId) => (await slackClients.forTeam(teamId)) as unknown as import("./slack/SlackChannelManager.js").ChannelClientLike,
+      }),
+    );
     app.use("/api/team", createTeamConfigRouter({ membership }));
 
     // Crash recovery BEFORE accepting traffic: reclaim the previous
@@ -614,6 +666,19 @@ const start = async () => {
         console.log(`✓ Server Listening on port ${PORT} → http://localhost:${PORT}`);
         console.log(`✓ Health check: http://localhost:${PORT}/healthz`);
     });
+
+    const shutdown = (signal: string): void => {
+        console.log(`Shutting down (${signal})`);
+        outboxRelay.stop();
+        process.exit(0);
+    };
+    process.on("SIGINT", () => shutdown("SIGINT"));
+    process.on("SIGTERM", () => shutdown("SIGTERM"));
 };
 
-start();
+start().catch((error: unknown) => {
+    // Without this, a failed startup becomes an unhandled promise rejection
+    // (fatal on modern Node) with no diagnostic. Log and exit non-zero.
+    console.error("Fatal startup error", error);
+    process.exitCode = 1;
+});

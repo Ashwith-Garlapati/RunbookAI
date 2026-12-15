@@ -74,6 +74,55 @@ describe("TimelineService", () => {
     });
   });
 
+  describe("recordIdempotent", () => {
+    it("returns the same event for repeated calls", async () => {
+      const first = await service.recordIdempotent({
+        investigationId: "inv-1",
+        type: TimelineEventType.InvestigationCreated,
+        description: "Investigation created",
+      }, "investigation-created");
+      const second = await service.recordIdempotent({
+        investigationId: "inv-1",
+        type: TimelineEventType.InvestigationCreated,
+        description: "A replayed description must not replace the original",
+      }, "investigation-created");
+
+      expect(second.id).toBe(first.id);
+      expect(second.description).toBe("Investigation created");
+      expect(service.getTimeline("inv-1")).toHaveLength(1);
+    });
+
+    it("coalesces concurrent records against a repository with unique event IDs", async () => {
+      const rows = new Map<string, import("../domains/investigation/TimelineEvent.js").TimelineEvent>();
+      const repository = {
+        create: async (event: import("../domains/investigation/TimelineEvent.js").TimelineEvent) => {
+          if (rows.has(event.id)) throw new Error("E11000 duplicate key");
+          rows.set(event.id, event);
+        },
+        findByInvestigationId: async (investigationId: string) =>
+          [...rows.values()].filter((event) => event.investigationId === investigationId),
+      };
+      const concurrentService = new TimelineService(repository);
+
+      const [first, second] = await Promise.all([
+        concurrentService.recordIdempotent({
+          investigationId: "inv-race",
+          type: TimelineEventType.InvestigationCreated,
+          description: "Investigation created",
+        }, "investigation-created"),
+        concurrentService.recordIdempotent({
+          investigationId: "inv-race",
+          type: TimelineEventType.InvestigationCreated,
+          description: "Investigation created",
+        }, "investigation-created"),
+      ]);
+
+      expect(first.id).toBe(second.id);
+      expect(rows.size).toBe(1);
+      expect(concurrentService.getTimeline("inv-race")).toHaveLength(1);
+    });
+  });
+
   describe("recordFromDomainEvent", () => {
     it("creates timeline event from domain event", () => {
       const domainEvent = {

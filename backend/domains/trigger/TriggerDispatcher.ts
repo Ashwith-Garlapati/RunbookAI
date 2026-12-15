@@ -9,6 +9,7 @@
  * - Call InvestigationService.createInvestigation()
  * - Return Investigation ID
  * - Publish any trigger-related events if necessary
+ * - Enforce idempotency for Slack deliveries (event_id / trigger_id)
  *
  * `dispatch(trigger, { associate: true })` routes mention/shortcut triggers
  * through InvestigationService.createOrAssociateInvestigation() so existing
@@ -25,15 +26,27 @@
  */
 
 import type { Trigger } from "../investigation/Trigger.js";
-import type { InvestigationService, InvestigationAcquisition } from "../investigation/InvestigationService.js";
+import type { InvestigationService, InvestigationAcquisition, InvestigationContext } from "../investigation/InvestigationService.js";
+import { IdempotencyConflictError, MissingIdempotencyTeamError } from "../investigation/InvestigationStatus.js";
 import type { UserId } from "../investigation/types.js";
-import type { ITriggerDispatcher, TriggerDispatchResult } from "./interfaces.js";
+import type { ITriggerDispatcher } from "./interfaces.js";
+import type { IIdempotencyStore } from "../incident/IncidentRepository.js";
+import type {
+  TriggerDispatchResult,
+  TriggerDispatchCreated,
+  TriggerDispatchExistingIdempotent,
+  TriggerDispatchDuplicateInProgress,
+  TriggerDispatchRejected,
+  TriggerDispatchFailed,
+} from "./interfaces.js";
 
 export class TriggerDispatcher implements ITriggerDispatcher {
   private readonly _investigationService: InvestigationService;
+  private readonly _idempotencyStore: IIdempotencyStore | undefined;
 
-  constructor(investigationService: InvestigationService) {
+  constructor(investigationService: InvestigationService, idempotencyStore?: IIdempotencyStore) {
     this._investigationService = investigationService;
+    this._idempotencyStore = idempotencyStore;
   }
 
   /**
@@ -45,26 +58,42 @@ export class TriggerDispatcher implements ITriggerDispatcher {
    *                  context extracted from the trigger (used by mentions and
    *                  the shortcut). When false/omitted a clean investigation
    *                  is always created (used by slash commands).
-   * @returns TriggerDispatchResult with the investigation ID
+   * @returns TriggerDispatchResult with explicit result kind and investigation ID
    */
   async dispatch(trigger: Trigger, options?: { associate?: boolean }): Promise<TriggerDispatchResult> {
+    // ---- Idempotency check for Slack deliveries ----
+    // The SlackMentionAdapter extracts event_id into metadata.slackEventId
+    // The SlackSlashCommandAdapter extracts trigger_id into metadata.slackTriggerId
+    const deliveryId = (trigger.metadata.slackEventId as string) ?? (trigger.metadata.slackTriggerId as string);
+    const teamId = (trigger.metadata.slackTeamId as string) ?? (trigger.payload.teamId as string) ?? "";
+    const kind = trigger.source === "slack" ? trigger.type : trigger.source;
+
+    if (this._idempotencyStore && deliveryId && teamId) {
+      // TTL of 1 hour for idempotency window
+      const claimed = await this._idempotencyStore.claim(teamId, deliveryId, 3600);
+      if (!claimed) {
+        // Duplicate delivery - we can't know the investigation ID without
+        // looking it up, so return DUPLICATE_IN_PROGRESS. The caller can
+        // retry or query for the investigation if needed.
+        return {
+          kind: "DUPLICATE_IN_PROGRESS",
+          triggerId: trigger.id,
+          triggerSource: trigger.source,
+          triggerType: trigger.type,
+        };
+      }
+    }
+
     try {
       const acquisition = await this.acquire(trigger, options?.associate === true);
 
-      const result: TriggerDispatchResult = {
-        triggerId: trigger.id,
-        triggerSource: trigger.source,
-        triggerType: trigger.type,
-        success: true,
-        investigationId: "",
-        status: "",
-      };
-
       if (acquisition.kind === "needs_choice") {
         return {
-          ...result,
-          associated: false,
-          association: "multiple",
+          kind: "REJECTED",
+          triggerId: trigger.id,
+          triggerSource: trigger.source,
+          triggerType: trigger.type,
+          error: "Multiple candidate investigations found; user must choose",
           candidates: acquisition.candidates.map((candidate) => ({
             investigationId: candidate.id,
             title: candidate.title,
@@ -75,23 +104,63 @@ export class TriggerDispatcher implements ITriggerDispatcher {
       }
 
       const investigation = acquisition.investigation;
+      const isReused = acquisition.kind === "reused";
+
       return {
-        ...result,
-        investigationId: investigation.id,
-        status: investigation.status,
-        associated: acquisition.kind === "reused",
-        association:
-          acquisition.kind === "reused" ? acquisition.association : "created",
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown error";
-      return {
-        investigationId: "",
+        kind: isReused ? "EXISTING_IDEMPOTENT_RESULT" : "CREATED",
         triggerId: trigger.id,
-        status: "",
         triggerSource: trigger.source,
         triggerType: trigger.type,
-        success: false,
+        investigationId: investigation.id,
+        status: investigation.status,
+      };
+    } catch (error) {
+      // Release idempotency key on failure so retry can proceed
+      if (this._idempotencyStore && deliveryId && teamId) {
+        await this._idempotencyStore.release(teamId, deliveryId).catch(() => {});
+      }
+
+      // An idempotency conflict means the same key was reused with a different
+      // payload. Surface it as a terminal failure with the aggregate's message
+      // instead of letting it fall through the generic string matching.
+      if (error instanceof IdempotencyConflictError) {
+        return {
+          kind: "FAILED",
+          triggerId: trigger.id,
+          triggerSource: trigger.source,
+          triggerType: trigger.type,
+          error: error.message,
+        };
+      }
+
+      if (error instanceof MissingIdempotencyTeamError) {
+        return {
+          kind: "FAILED",
+          triggerId: trigger.id,
+          triggerSource: trigger.source,
+          triggerType: trigger.type,
+          error: error.message,
+        };
+      }
+
+      const message = error instanceof Error ? error.message : "Unknown error";
+
+      // Check if it's a known rejection reason (validation, auth, etc.)
+      if (message.includes("validation") || message.includes("unauthorized") || message.includes("forbidden")) {
+        return {
+          kind: "REJECTED",
+          triggerId: trigger.id,
+          triggerSource: trigger.source,
+          triggerType: trigger.type,
+          error: message,
+        };
+      }
+
+      return {
+        kind: "FAILED",
+        triggerId: trigger.id,
+        triggerSource: trigger.source,
+        triggerType: trigger.type,
         error: message,
       };
     }
@@ -105,6 +174,9 @@ export class TriggerDispatcher implements ITriggerDispatcher {
     trigger: Trigger,
     associate: boolean,
   ): Promise<InvestigationAcquisition> {
+    // Extract idempotency key from Slack delivery metadata
+    const deliveryId = (trigger.metadata.slackEventId as string) ?? (trigger.metadata.slackTriggerId as string);
+    const teamId = String(trigger.metadata.slackTeamId ?? trigger.payload.teamId ?? "");
     const base = {
       title: this.extractTitle(trigger),
       description: this.extractDescription(trigger),
@@ -112,16 +184,22 @@ export class TriggerDispatcher implements ITriggerDispatcher {
       trigger,
       createdBy: trigger.actor as UserId,
       metadata: this.buildMetadata(trigger),
+      idempotencyKey: deliveryId,
     };
+    const context = teamId ? { teamId, actor: trigger.actor } : undefined;
 
     if (!associate) {
-      const investigation = await this._investigationService.createInvestigation(base);
+      const investigation = await this._investigationService.createInvestigation({
+        ...base,
+        ...(context ? { context } : {}),
+      });
       return { kind: "created", investigation };
     }
 
     return this._investigationService.createOrAssociateInvestigation({
       ...base,
       conversation: this.extractConversationContext(trigger),
+      ...(context ? { context } : {}),
     });
   }
 

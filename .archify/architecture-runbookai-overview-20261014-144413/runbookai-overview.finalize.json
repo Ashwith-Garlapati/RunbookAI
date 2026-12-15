@@ -1,0 +1,475 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "fail",
+  "type": "architecture",
+  "quality": "showcase",
+  "startedAt": "2026-10-14T18:25:45.326Z",
+  "specification": {
+    "path": "C:\\Users\\Rams\\OneDrive\\Documents\\RunBook-AI\\.archify\\architecture-runbookai-overview-20261014-144413\\candidate.json",
+    "sha256": "34e221df3e88ad1489ef5232a968e89d8c046709df5770e92aa24452ab5ccdf1",
+    "bytes": 11187
+  },
+  "artifact": {
+    "path": "C:\\Users\\Rams\\OneDrive\\Documents\\RunBook-AI\\.archify\\architecture-runbookai-overview-20261014-144413\\runbookai-overview.html",
+    "sha256": "09477d239b5eed97f67e268b147da4c5bbea0c0400c8ba83cf99f8ac9cc1eb38",
+    "bytes": 835576
+  },
+  "stages": {
+    "validate": {
+      "status": "fail",
+      "exitCode": 1,
+      "durationMs": null,
+      "command": [
+        "C:\\Program Files\\nodejs\\node.exe",
+        "C:\\Users\\Rams\\.agents\\skills\\archify\\bin\\archify.mjs",
+        "deliver",
+        "architecture",
+        "C:\\Users\\Rams\\OneDrive\\Documents\\RunBook-AI\\.archify\\architecture-runbookai-overview-20261014-144413\\candidate.json",
+        "C:\\Users\\Rams\\OneDrive\\Documents\\RunBook-AI\\.archify\\architecture-runbookai-overview-20261014-144413\\runbookai-overview.html",
+        "--quality",
+        "showcase",
+        "--repo-root",
+        "C:\\Users\\Rams\\OneDrive\\Documents\\RunBook-AI",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": false,
+        "command": "deliver",
+        "receiptId": "817e66f1-bf91-4dd0-b935-5f18579351c2",
+        "stage": "render",
+        "type": "architecture",
+        "input": "C:\\Users\\Rams\\OneDrive\\Documents\\RunBook-AI\\.archify\\architecture-runbookai-overview-20261014-144413\\candidate.json",
+        "output": "C:\\Users\\Rams\\OneDrive\\Documents\\RunBook-AI\\.archify\\architecture-runbookai-overview-20261014-144413\\runbookai-overview.html",
+        "error": "Architecture layout validation failed:\n- [clean-flow/endpoint-side-direction] architecture connections[26] id \"mongo-to-nlp\" \"mongo-store\" -> \"nlp-enrichment\" final segment 2 [1077, 300] -> [1077.5, 500] does not honor toSide \"top\" — it must run vertical downward from above; keep automatic routing so the renderer can use a side-aware bridge, or set truthful fromSide/toSide with perpendicular via segments.\n- [clean-flow/endpoint-side-direction] architecture connections[27] id \"coord-to-context\" \"incident-coord\" -> \"context-builder\" first segment 0 [810, 78] -> [860, 100] does not honor fromSide \"right\" — it must run horizontal rightward; keep automatic routing so the renderer can use a side-aware bridge, or set truthful fromSide/toSide with perpendicular via segments.\n- [clean-flow/endpoint-side-direction] architecture connections[27] id \"coord-to-context\" \"incident-coord\" -> \"context-builder\" final segment 3 [1315, 270] -> [1325, 500] does not honor toSide \"top\" — it must run vertical downward from above; keep automatic routing so the renderer can use a side-aware bridge, or set truthful fromSide/toSide with perpendicular via segments.\n- [clean-flow/edge-through-node] architecture connections[18] id \"entry-to-collector\" \"slack-entry\" -> \"slack-collector\" crosses component \"github-platform\" (unrelated to this relationship) on segment 1 [200, 78] -> [118, 500] (2px clearance) — if the authored via/fromSide are not required by the user, remove them so the renderer can re-plan; otherwise preserve that intent and adjust fromSide/toSide, set route/via, or move the component.\n- [composition/proper-crossing] showcase architecture connections[9] id \"service-to-bus\" \"investigation-service\" -> \"eventbus\" crosses connections[26] id \"mongo-to-nlp\" \"mongo-store\" -> \"nlp-enrichment\" at [735, 288] (segments 1 and 0) — if the authored via/fromSide/toSide are not required by the user, remove them so the renderer can re-plan; otherwise preserve that intent and adjust route/via or fromSide/toSide so the connections use separate corridors.\n- [composition/proper-crossing] showcase architecture connections[9] id \"service-to-bus\" \"investigation-service\" -> \"eventbus\" crosses connections[27] id \"coord-to-context\" \"incident-coord\" -> \"context-builder\" at [935, 270] (segments 2 and 2) — if the authored via/fromSide/toSide are not required by the user, remove them so the renderer can re-plan; otherwise preserve that intent and adjust route/via or fromSide/toSide so the connections use separate corridors.",
+        "diagnostics": [
+          {
+            "code": "clean-flow/endpoint-side-direction",
+            "severity": "error",
+            "message": "[clean-flow/endpoint-side-direction] architecture connections[26] id \"mongo-to-nlp\" \"mongo-store\" -> \"nlp-enrichment\" final segment 2 [1077, 300] -> [1077.5, 500] does not honor toSide \"top\" — it must run vertical downward from above; keep automatic routing so the renderer can use a side-aware bridge, or set truthful fromSide/toSide with perpendicular via segments.",
+            "subject": {
+              "diagramType": "architecture",
+              "collection": "connections",
+              "index": 26,
+              "id": "mongo-to-nlp",
+              "from": "mongo-store",
+              "to": "nlp-enrichment"
+            },
+            "evidence": {
+              "endpoint": "target",
+              "authoredField": "toSide",
+              "sideOrigin": "authored",
+              "side": "top",
+              "segmentIndex": 2,
+              "from": [
+                1077,
+                300
+              ],
+              "to": [
+                1077.5,
+                500
+              ],
+              "expectedAxis": "vertical",
+              "expectedDirection": "downward from above"
+            },
+            "supportedFixes": [
+              "keep automatic routing so the renderer can use a side-aware bridge, or set truthful fromSide/toSide with perpendicular via segments"
+            ]
+          },
+          {
+            "code": "clean-flow/endpoint-side-direction",
+            "severity": "error",
+            "message": "[clean-flow/endpoint-side-direction] architecture connections[27] id \"coord-to-context\" \"incident-coord\" -> \"context-builder\" first segment 0 [810, 78] -> [860, 100] does not honor fromSide \"right\" — it must run horizontal rightward; keep automatic routing so the renderer can use a side-aware bridge, or set truthful fromSide/toSide with perpendicular via segments.",
+            "subject": {
+              "diagramType": "architecture",
+              "collection": "connections",
+              "index": 27,
+              "id": "coord-to-context",
+              "from": "incident-coord",
+              "to": "context-builder"
+            },
+            "evidence": {
+              "endpoint": "source",
+              "authoredField": "fromSide",
+              "sideOrigin": "authored",
+              "side": "right",
+              "segmentIndex": 0,
+              "from": [
+                810,
+                78
+              ],
+              "to": [
+                860,
+                100
+              ],
+              "expectedAxis": "horizontal",
+              "expectedDirection": "rightward"
+            },
+            "supportedFixes": [
+              "keep automatic routing so the renderer can use a side-aware bridge, or set truthful fromSide/toSide with perpendicular via segments"
+            ]
+          },
+          {
+            "code": "clean-flow/endpoint-side-direction",
+            "severity": "error",
+            "message": "[clean-flow/endpoint-side-direction] architecture connections[27] id \"coord-to-context\" \"incident-coord\" -> \"context-builder\" final segment 3 [1315, 270] -> [1325, 500] does not honor toSide \"top\" — it must run vertical downward from above; keep automatic routing so the renderer can use a side-aware bridge, or set truthful fromSide/toSide with perpendicular via segments.",
+            "subject": {
+              "diagramType": "architecture",
+              "collection": "connections",
+              "index": 27,
+              "id": "coord-to-context",
+              "from": "incident-coord",
+              "to": "context-builder"
+            },
+            "evidence": {
+              "endpoint": "target",
+              "authoredField": "toSide",
+              "sideOrigin": "authored",
+              "side": "top",
+              "segmentIndex": 3,
+              "from": [
+                1315,
+                270
+              ],
+              "to": [
+                1325,
+                500
+              ],
+              "expectedAxis": "vertical",
+              "expectedDirection": "downward from above"
+            },
+            "supportedFixes": [
+              "keep automatic routing so the renderer can use a side-aware bridge, or set truthful fromSide/toSide with perpendicular via segments"
+            ]
+          },
+          {
+            "code": "clean-flow/edge-through-node",
+            "severity": "error",
+            "message": "[clean-flow/edge-through-node] architecture connections[18] id \"entry-to-collector\" \"slack-entry\" -> \"slack-collector\" crosses component \"github-platform\" (unrelated to this relationship) on segment 1 [200, 78] -> [118, 500] (2px clearance) — if the authored via/fromSide are not required by the user, remove them so the renderer can re-plan; otherwise preserve that intent and adjust fromSide/toSide, set route/via, or move the component.",
+            "subject": {
+              "diagramType": "architecture",
+              "collection": "connections",
+              "index": 18,
+              "id": "entry-to-collector",
+              "from": "slack-entry",
+              "to": "slack-collector"
+            },
+            "evidence": {
+              "obstacleKind": "component",
+              "obstacleId": "github-platform",
+              "segmentIndex": 1,
+              "from": [
+                200,
+                78
+              ],
+              "to": [
+                117.5,
+                500
+              ],
+              "clearancePx": 2
+            },
+            "supportedFixes": [
+              "if the authored via/fromSide are not required by the user, remove them so the renderer can re-plan; otherwise preserve that intent and adjust fromSide/toSide, set route/via, or move the component"
+            ]
+          },
+          {
+            "code": "composition/proper-crossing",
+            "severity": "error",
+            "message": "[composition/proper-crossing] showcase architecture connections[9] id \"service-to-bus\" \"investigation-service\" -> \"eventbus\" crosses connections[26] id \"mongo-to-nlp\" \"mongo-store\" -> \"nlp-enrichment\" at [735, 288] (segments 1 and 0) — if the authored via/fromSide/toSide are not required by the user, remove them so the renderer can re-plan; otherwise preserve that intent and adjust route/via or fromSide/toSide so the connections use separate corridors.",
+            "subject": {
+              "diagramType": "architecture",
+              "collection": "connections",
+              "index": 9,
+              "id": "service-to-bus",
+              "from": "investigation-service",
+              "to": "eventbus"
+            },
+            "evidence": {
+              "otherRelationship": {
+                "diagramType": "architecture",
+                "collection": "connections",
+                "index": 26,
+                "id": "mongo-to-nlp",
+                "from": "mongo-store",
+                "to": "nlp-enrichment"
+              },
+              "point": [
+                735,
+                288
+              ],
+              "segmentIndex": 1,
+              "otherSegmentIndex": 0
+            },
+            "supportedFixes": [
+              "if the authored via/fromSide/toSide are not required by the user, remove them so the renderer can re-plan; otherwise preserve that intent and adjust route/via or fromSide/toSide so the connections use separate corridors"
+            ]
+          },
+          {
+            "code": "composition/proper-crossing",
+            "severity": "error",
+            "message": "[composition/proper-crossing] showcase architecture connections[9] id \"service-to-bus\" \"investigation-service\" -> \"eventbus\" crosses connections[27] id \"coord-to-context\" \"incident-coord\" -> \"context-builder\" at [935, 270] (segments 2 and 2) — if the authored via/fromSide/toSide are not required by the user, remove them so the renderer can re-plan; otherwise preserve that intent and adjust route/via or fromSide/toSide so the connections use separate corridors.",
+            "subject": {
+              "diagramType": "architecture",
+              "collection": "connections",
+              "index": 9,
+              "id": "service-to-bus",
+              "from": "investigation-service",
+              "to": "eventbus"
+            },
+            "evidence": {
+              "otherRelationship": {
+                "diagramType": "architecture",
+                "collection": "connections",
+                "index": 27,
+                "id": "coord-to-context",
+                "from": "incident-coord",
+                "to": "context-builder"
+              },
+              "point": [
+                935,
+                270
+              ],
+              "segmentIndex": 2,
+              "otherSegmentIndex": 2
+            },
+            "supportedFixes": [
+              "if the authored via/fromSide/toSide are not required by the user, remove them so the renderer can re-plan; otherwise preserve that intent and adjust route/via or fromSide/toSide so the connections use separate corridors"
+            ]
+          }
+        ],
+        "provenance": "failed",
+        "update": {
+          "status": "unavailable",
+          "installedVersion": null,
+          "availableVersion": null,
+          "releaseNotes": null,
+          "checkedAt": null,
+          "source": null,
+          "noticeRequired": false,
+          "noticeText": null,
+          "reason": "disabled"
+        }
+      },
+      "execution": "embedded-in-deliver"
+    },
+    "deliver": {
+      "status": "not-run",
+      "execution": "blocked-by-validate"
+    }
+  },
+  "diagnostics": [
+    {
+      "code": "clean-flow/endpoint-side-direction",
+      "severity": "error",
+      "message": "[clean-flow/endpoint-side-direction] architecture connections[26] id \"mongo-to-nlp\" \"mongo-store\" -> \"nlp-enrichment\" final segment 2 [1077, 300] -> [1077.5, 500] does not honor toSide \"top\" — it must run vertical downward from above; keep automatic routing so the renderer can use a side-aware bridge, or set truthful fromSide/toSide with perpendicular via segments.",
+      "subject": {
+        "diagramType": "architecture",
+        "collection": "connections",
+        "index": 26,
+        "id": "mongo-to-nlp",
+        "from": "mongo-store",
+        "to": "nlp-enrichment"
+      },
+      "evidence": {
+        "endpoint": "target",
+        "authoredField": "toSide",
+        "sideOrigin": "authored",
+        "side": "top",
+        "segmentIndex": 2,
+        "from": [
+          1077,
+          300
+        ],
+        "to": [
+          1077.5,
+          500
+        ],
+        "expectedAxis": "vertical",
+        "expectedDirection": "downward from above"
+      },
+      "supportedFixes": [
+        "keep automatic routing so the renderer can use a side-aware bridge, or set truthful fromSide/toSide with perpendicular via segments"
+      ]
+    },
+    {
+      "code": "clean-flow/endpoint-side-direction",
+      "severity": "error",
+      "message": "[clean-flow/endpoint-side-direction] architecture connections[27] id \"coord-to-context\" \"incident-coord\" -> \"context-builder\" first segment 0 [810, 78] -> [860, 100] does not honor fromSide \"right\" — it must run horizontal rightward; keep automatic routing so the renderer can use a side-aware bridge, or set truthful fromSide/toSide with perpendicular via segments.",
+      "subject": {
+        "diagramType": "architecture",
+        "collection": "connections",
+        "index": 27,
+        "id": "coord-to-context",
+        "from": "incident-coord",
+        "to": "context-builder"
+      },
+      "evidence": {
+        "endpoint": "source",
+        "authoredField": "fromSide",
+        "sideOrigin": "authored",
+        "side": "right",
+        "segmentIndex": 0,
+        "from": [
+          810,
+          78
+        ],
+        "to": [
+          860,
+          100
+        ],
+        "expectedAxis": "horizontal",
+        "expectedDirection": "rightward"
+      },
+      "supportedFixes": [
+        "keep automatic routing so the renderer can use a side-aware bridge, or set truthful fromSide/toSide with perpendicular via segments"
+      ]
+    },
+    {
+      "code": "clean-flow/endpoint-side-direction",
+      "severity": "error",
+      "message": "[clean-flow/endpoint-side-direction] architecture connections[27] id \"coord-to-context\" \"incident-coord\" -> \"context-builder\" final segment 3 [1315, 270] -> [1325, 500] does not honor toSide \"top\" — it must run vertical downward from above; keep automatic routing so the renderer can use a side-aware bridge, or set truthful fromSide/toSide with perpendicular via segments.",
+      "subject": {
+        "diagramType": "architecture",
+        "collection": "connections",
+        "index": 27,
+        "id": "coord-to-context",
+        "from": "incident-coord",
+        "to": "context-builder"
+      },
+      "evidence": {
+        "endpoint": "target",
+        "authoredField": "toSide",
+        "sideOrigin": "authored",
+        "side": "top",
+        "segmentIndex": 3,
+        "from": [
+          1315,
+          270
+        ],
+        "to": [
+          1325,
+          500
+        ],
+        "expectedAxis": "vertical",
+        "expectedDirection": "downward from above"
+      },
+      "supportedFixes": [
+        "keep automatic routing so the renderer can use a side-aware bridge, or set truthful fromSide/toSide with perpendicular via segments"
+      ]
+    },
+    {
+      "code": "clean-flow/edge-through-node",
+      "severity": "error",
+      "message": "[clean-flow/edge-through-node] architecture connections[18] id \"entry-to-collector\" \"slack-entry\" -> \"slack-collector\" crosses component \"github-platform\" (unrelated to this relationship) on segment 1 [200, 78] -> [118, 500] (2px clearance) — if the authored via/fromSide are not required by the user, remove them so the renderer can re-plan; otherwise preserve that intent and adjust fromSide/toSide, set route/via, or move the component.",
+      "subject": {
+        "diagramType": "architecture",
+        "collection": "connections",
+        "index": 18,
+        "id": "entry-to-collector",
+        "from": "slack-entry",
+        "to": "slack-collector"
+      },
+      "evidence": {
+        "obstacleKind": "component",
+        "obstacleId": "github-platform",
+        "segmentIndex": 1,
+        "from": [
+          200,
+          78
+        ],
+        "to": [
+          117.5,
+          500
+        ],
+        "clearancePx": 2
+      },
+      "supportedFixes": [
+        "if the authored via/fromSide are not required by the user, remove them so the renderer can re-plan; otherwise preserve that intent and adjust fromSide/toSide, set route/via, or move the component"
+      ]
+    },
+    {
+      "code": "composition/proper-crossing",
+      "severity": "error",
+      "message": "[composition/proper-crossing] showcase architecture connections[9] id \"service-to-bus\" \"investigation-service\" -> \"eventbus\" crosses connections[26] id \"mongo-to-nlp\" \"mongo-store\" -> \"nlp-enrichment\" at [735, 288] (segments 1 and 0) — if the authored via/fromSide/toSide are not required by the user, remove them so the renderer can re-plan; otherwise preserve that intent and adjust route/via or fromSide/toSide so the connections use separate corridors.",
+      "subject": {
+        "diagramType": "architecture",
+        "collection": "connections",
+        "index": 9,
+        "id": "service-to-bus",
+        "from": "investigation-service",
+        "to": "eventbus"
+      },
+      "evidence": {
+        "otherRelationship": {
+          "diagramType": "architecture",
+          "collection": "connections",
+          "index": 26,
+          "id": "mongo-to-nlp",
+          "from": "mongo-store",
+          "to": "nlp-enrichment"
+        },
+        "point": [
+          735,
+          288
+        ],
+        "segmentIndex": 1,
+        "otherSegmentIndex": 0
+      },
+      "supportedFixes": [
+        "if the authored via/fromSide/toSide are not required by the user, remove them so the renderer can re-plan; otherwise preserve that intent and adjust route/via or fromSide/toSide so the connections use separate corridors"
+      ]
+    },
+    {
+      "code": "composition/proper-crossing",
+      "severity": "error",
+      "message": "[composition/proper-crossing] showcase architecture connections[9] id \"service-to-bus\" \"investigation-service\" -> \"eventbus\" crosses connections[27] id \"coord-to-context\" \"incident-coord\" -> \"context-builder\" at [935, 270] (segments 2 and 2) — if the authored via/fromSide/toSide are not required by the user, remove them so the renderer can re-plan; otherwise preserve that intent and adjust route/via or fromSide/toSide so the connections use separate corridors.",
+      "subject": {
+        "diagramType": "architecture",
+        "collection": "connections",
+        "index": 9,
+        "id": "service-to-bus",
+        "from": "investigation-service",
+        "to": "eventbus"
+      },
+      "evidence": {
+        "otherRelationship": {
+          "diagramType": "architecture",
+          "collection": "connections",
+          "index": 27,
+          "id": "coord-to-context",
+          "from": "incident-coord",
+          "to": "context-builder"
+        },
+        "point": [
+          935,
+          270
+        ],
+        "segmentIndex": 2,
+        "otherSegmentIndex": 2
+      },
+      "supportedFixes": [
+        "if the authored via/fromSide/toSide are not required by the user, remove them so the renderer can re-plan; otherwise preserve that intent and adjust route/via or fromSide/toSide so the connections use separate corridors"
+      ]
+    }
+  ],
+  "evidence": {
+    "receipt": "C:\\Users\\Rams\\OneDrive\\Documents\\RunBook-AI\\.archify\\architecture-runbookai-overview-20261014-144413\\runbookai-overview.finalize.json",
+    "summaryReceipt": "C:\\Users\\Rams\\OneDrive\\Documents\\RunBook-AI\\.archify\\architecture-runbookai-overview-20261014-144413\\runbookai-overview.finalize-summary.json"
+  },
+  "visualReview": "not-requested",
+  "failedStage": "validate",
+  "finishedAt": "2026-10-14T18:25:46.823Z",
+  "durationMs": 1497,
+  "update": {
+    "status": "current",
+    "installedVersion": "3.1.0",
+    "availableVersion": "3.1.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-10-14T09:16:32.091Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  }
+}

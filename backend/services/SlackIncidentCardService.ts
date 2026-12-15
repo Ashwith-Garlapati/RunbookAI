@@ -127,7 +127,13 @@ export class SlackIncidentCardService {
       await this._client.pins.remove({ channel: channelId, timestamp });
       console.log(`[SlackCard] Unpinned | channel=${channelId} | ts=${timestamp}`);
     } catch (error) {
-      console.log(`[SlackCard] Unpin failed | channel=${channelId} | reason=${String(error)}`);
+      const message = error instanceof Error ? error.message : String(error);
+      // Idempotent: redelivery after a successful unpin sees not_pinned/no_pin.
+      if (/not_pinned|no_pin/i.test(message)) {
+        console.log(`[SlackCard] Unpin already applied | channel=${channelId} | ts=${timestamp}`);
+        return;
+      }
+      console.log(`[SlackCard] Unpin failed | channel=${channelId} | reason=${message}`);
     }
   }
 

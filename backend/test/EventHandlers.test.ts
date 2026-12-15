@@ -4,6 +4,7 @@ import { LoggingHandler } from "../handlers/LoggingHandler.js";
 import { AuditEventHandler } from "../handlers/AuditEventHandler.js";
 import { TimelineService } from "../domains/investigation/TimelineService.js";
 import type { IDomainEvent } from "../domains/investigation/interfaces.js";
+import type { InvestigationId } from "../domains/investigation/types.js";
 
 function createTestEvent(
   eventType: string,
@@ -87,6 +88,21 @@ describe("TimelineHandler", () => {
     expect(firstEvent!.type).toBe("finding_added");
   });
 
+  it("builds the same FindingAdded description/metadata as the service fast path", async () => {
+    const event = createTestEvent("FindingAdded", "inv-1", {
+      findingId: "find-1",
+      title: "Checkout latency spike",
+      confidence: 0.87,
+    });
+
+    await handler.handle(event);
+
+    const [row] = timelineService.getTimeline("inv-1" as InvestigationId);
+    expect(row).toBeDefined();
+    expect(row!.description).toBe('Finding "Checkout latency spike" added');
+    expect(row!.metadata).toEqual({ findingId: "find-1", confidence: 0.87 });
+  });
+
   it("records timeline event for RunbookAttached", async () => {
     const event = createTestEvent("RunbookAttached", "inv-1", {
       runbookId: "rb-1",
@@ -113,6 +129,41 @@ describe("TimelineHandler", () => {
     const firstEvent = timeline[0];
     expect(firstEvent).toBeDefined();
     expect(firstEvent!.type).toBe("report_generated");
+  });
+
+  it("builds the same ReportGenerated description/metadata as the service fast path", async () => {
+    const event = createTestEvent("ReportGenerated", "inv-1", { reportId: "rpt-1" });
+
+    await handler.handle(event);
+
+    const [row] = timelineService.getTimeline("inv-1" as InvestigationId);
+    expect(row).toBeDefined();
+    expect(row!.description).toBe("Investigation report generated");
+    expect(row!.metadata).toEqual({ reportId: "rpt-1" });
+  });
+
+  it("builds the same ConversationAssociated description/metadata as the service fast path", async () => {
+    const event = createTestEvent("ConversationAssociated", "inv-1", {
+      teamId: "T1",
+      channelId: "C1",
+      threadTs: "111.222",
+      rootMessageTs: "",
+      userId: "U12345",
+      level: "thread",
+    });
+
+    await handler.handle(event);
+
+    const [row] = timelineService.getTimeline("inv-1" as InvestigationId);
+    expect(row).toBeDefined();
+    expect(row!.description).toBe("Linked to Slack conversation (via thread match)");
+    expect(row!.metadata).toEqual({
+      level: "thread",
+      teamId: "T1",
+      channelId: "C1",
+      threadTs: "111.222",
+      rootMessageTs: "",
+    });
   });
 
   it("records timeline event for InvestigationCompleted", async () => {

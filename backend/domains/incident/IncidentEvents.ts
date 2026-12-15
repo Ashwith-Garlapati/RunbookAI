@@ -23,7 +23,10 @@ export type IncidentEventType =
   | "incident.escalated"
   | "incident.handover"
   | "incident.message_added"
+  | "incident.investigation_linked"
   | "incident.channel_linked"
+  | "incident.external_identity_linked"
+  | "incident.external_identity_unlinked"
   | "incident.resolved"
   | "incident.cancelled"
   | "incident.closed";
@@ -53,7 +56,10 @@ export enum IncidentTimelineType {
   FollowUpCreated = "FOLLOW_UP_CREATED",
   UpdatePosted = "UPDATE_POSTED",
   MessageAdded = "MESSAGE_ADDED_TO_TIMELINE",
+  InvestigationLinked = "INVESTIGATION_LINKED",
   ChannelLinked = "CHANNEL_LINKED",
+  ExternalIdentityLinked = "EXTERNAL_IDENTITY_LINKED",
+  ExternalIdentityUnlinked = "EXTERNAL_IDENTITY_UNLINKED",
   EscalationCreated = "ESCALATION_CREATED",
   HandoverCompleted = "HANDOVER_COMPLETED",
   Renamed = "INCIDENT_RENAMED",

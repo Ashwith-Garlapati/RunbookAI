@@ -7,7 +7,7 @@
  * findByChannel; persistence reuses the CommonEvidenceStore.
  *
  * Only incident-channel messages for incidents WITH an active
- * investigation are stored. Everything else is ignored.
+ * primary investigation are stored. Everything else is ignored.
  */
 
 import type { App } from "@slack/bolt";
@@ -19,12 +19,18 @@ import { CommonEvidenceStore } from "../services/commonEvidenceStore.js";
 import type { SlackHistoryClient, SlackRawMessage } from "../services/slackEvidence.js";
 import type { SlackClientProvider } from "./slackClientProvider.js";
 import type { SlackGateway } from "./SlackGateway.js";
+import type { InvestigationService } from "../domains/investigation/InvestigationService.js";
+import type { IInvestigationRepository } from "../domains/investigation/InvestigationRepository.js";
 
 export interface SlackEvidenceIngestDeps {
   readonly gateway: SlackGateway;
   readonly coordinator: IncidentCoordinator;
   readonly store: CommonEvidenceStore;
   readonly clients: SlackClientProvider;
+  /** Investigation service for resolving by incident ID. */
+  readonly investigationService?: InvestigationService;
+  /** Investigation repository for findByIncidentId. */
+  readonly investigationRepo?: IInvestigationRepository;
 }
 
 /**
@@ -71,6 +77,30 @@ export function registerSlackEvidenceIngest(bolt: App, deps: SlackEvidenceIngest
       const incident = await deps.coordinator.findByChannel(teamId, channelId).catch(() => null);
       if (!incident || !incident.investigationId) return;
 
+      // Resolve the primary investigation via the new incidentId link for better correlation
+      let investigationId = incident.investigationId;
+      if (!investigationId && deps.investigationRepo) {
+        const inv = await deps.investigationRepo.findByIncidentId(teamId, incident.id);
+        if (inv) {
+          investigationId = inv.id;
+          // Update incident with the discovered investigationId
+          await deps.coordinator.addMessageRef(
+            { teamId, actor: "system", correlationId: "evidence-ingest" },
+            incident.id,
+            {
+              channelId,
+              messageTs: ts,
+              threadTs: e.thread_ts ? e.thread_ts : null,
+              author: e.user ?? "unknown",
+              text: (e.text ?? "").slice(0, 2000),
+              permalink: null,
+            },
+          ).catch(() => {});
+        }
+      }
+
+      if (!investigationId) return;
+
       const message: SlackRawMessage = {
         ts,
         ...(e.thread_ts ? { thread_ts: e.thread_ts } : {}),
@@ -83,12 +113,12 @@ export function registerSlackEvidenceIngest(bolt: App, deps: SlackEvidenceIngest
         teamId,
         channelId,
         message,
-        investigationId: incident.investigationId,
+        investigationId,
         incidentId: incident.id,
         client: client as unknown as SlackHistoryClient,
       });
       if (!item) return;
-      await deps.store.saveAll(incident.investigationId, [item]);
+      await deps.store.saveAll(investigationId, [item]);
     } catch (error) {
       logger.warn("SlackEvidence", "LiveIngestFailed", {
         reason: error instanceof Error ? error.message : String(error),

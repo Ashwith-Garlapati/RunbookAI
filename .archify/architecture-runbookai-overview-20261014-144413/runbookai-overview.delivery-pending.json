@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "command": "deliver",
+  "status": "pending",
+  "receiptId": "817e66f1-bf91-4dd0-b935-5f18579351c2",
+  "input": "C:\\Users\\Rams\\OneDrive\\Documents\\RunBook-AI\\.archify\\architecture-runbookai-overview-20261014-144413\\candidate.json",
+  "output": "C:\\Users\\Rams\\OneDrive\\Documents\\RunBook-AI\\.archify\\architecture-runbookai-overview-20261014-144413\\runbookai-overview.html"
+}

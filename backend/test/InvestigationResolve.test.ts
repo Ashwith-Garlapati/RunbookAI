@@ -13,6 +13,7 @@ import { TriggerSource } from "../domains/investigation/TriggerSource.js";
 import { TriggerType } from "../domains/investigation/TriggerType.js";
 import { TimelineEventType } from "../domains/investigation/TimelineEventType.js";
 import type { IInvestigationRepository } from "../domains/investigation/InvestigationRepository.js";
+import { InMemoryInvestigationRepository } from "./support/InMemoryInvestigationRepository.js";
 
 function createTestTrigger(metadata: Record<string, unknown> = {}) {
   return Trigger.create({
@@ -105,26 +106,9 @@ describe("InvestigationService resolution flow", () => {
   let repository: IInvestigationRepository;
   let eventBus: InProcessEventBus;
   let timelineService: TimelineService;
-  const store = new Map<string, Investigation>();
 
   beforeEach(() => {
-    store.clear();
-    repository = {
-      create: vi.fn(async (inv) => {
-        store.set(inv.id, inv);
-        return inv;
-      }),
-      update: vi.fn(async (inv) => {
-        store.set(inv.id, inv);
-        return inv;
-      }),
-      findById: vi.fn(async (id) => store.get(id) ?? null),
-      findByStatus: vi.fn(async () => []),
-      findActive: vi.fn(async () => []),
-      findCompleted: vi.fn(async () => []),
-      findBySlackChannel: vi.fn(async () => []),
-      delete: vi.fn(async () => {}),
-    };
+    repository = new InMemoryInvestigationRepository();
     eventBus = new InProcessEventBus();
     timelineService = new TimelineService();
     service = new InvestigationService(repository, eventBus, timelineService);
@@ -225,7 +209,7 @@ describe("InvestigationService resolution flow", () => {
 
     await service.updateInvestigationMetadata(created.id, "slackCardTs", "123.456");
 
-    const persisted = store.get(created.id);
+    const persisted = await repository.findById(created.id);
     expect(persisted?.metadata.slackCardTs).toBe("123.456");
   });
 });

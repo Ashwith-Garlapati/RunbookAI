@@ -12,14 +12,32 @@ export interface ChannelClientLike {
   conversations: {
     create(args: { name: string; is_private?: boolean }): Promise<{ channel?: { id?: string; name?: string } }>;
     invite(args: { channel: string; users: string }): Promise<unknown>;
-    info(args: { channel: string }): Promise<{ channel?: { id?: string; name?: string } }>;
+    info(args: { channel: string }): Promise<{
+      channel?: { id?: string; name?: string; topic?: { value?: string } };
+    }>;
+    /** Used to tag a newly provisioned channel for safe crash reconciliation. */
+    setTopic?(args: { channel: string; topic: string }): Promise<unknown>;
+    /**
+     * Optional (Slack WebClient has it): used to reconcile a channel that was
+     * created by a worker that crashed before persisting the channel ID.
+     */
+    list?(args: {
+      name?: string;
+      limit?: number;
+      types?: string;
+      exclude_archived?: boolean;
+      cursor?: string;
+    }): Promise<{
+      channels?: Array<{ id?: string; name?: string }>;
+      response_metadata?: { next_cursor?: string };
+    }>;
   };
   chat: {
     getPermalink(args: { channel: string; message_ts: string }): Promise<{ permalink?: string }>;
   };
 }
 
-/** Deterministic channel name: inc-<slug>-<MMDD>-<rand4> (Slack allows lowercase, -, _). */
+/** Deterministic channel name: inc-<slug>-<MMDD>-<opaque suffix> (Slack allows lowercase, -, _). */
 export function buildChannelName(title: string, now = new Date(), randSuffix?: string): string {
   const slug = title
     .toLowerCase()
@@ -28,7 +46,10 @@ export function buildChannelName(title: string, now = new Date(), randSuffix?: s
     .slice(0, 40) || "incident";
   const mm = String(now.getUTCMonth() + 1).padStart(2, "0");
   const dd = String(now.getUTCDate()).padStart(2, "0");
-  const rand = (randSuffix ?? Math.random().toString(36).slice(2, 6)).toLowerCase().replace(/[^a-z0-9]/g, "0").slice(0, 4).padEnd(4, "0");
+  const suppliedSuffix = randSuffix !== undefined;
+  const rawSuffix = (randSuffix ?? Math.random().toString(36).slice(2, 6)).toLowerCase();
+  const suffixLength = suppliedSuffix ? Math.min(16, Math.max(4, rawSuffix.length)) : 4;
+  const rand = rawSuffix.replace(/[^a-z0-9]/g, "0").slice(0, suffixLength).padEnd(suffixLength, "0");
   return `inc-${slug}-${mm}${dd}-${rand}`.slice(0, 80);
 }
 

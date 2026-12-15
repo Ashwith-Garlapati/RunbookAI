@@ -339,7 +339,7 @@ describe("@RunbookAI Mention Intents", () => {
     });
 
     it("mention reuses a /investigate-created investigation", async () => {
-      mockReusedInv("INV-001", "channel");
+      mockReusedInv("INV-001", "thread");
 
       await invokeMention(baseMention({ text: "<@U_BOT_ID> investigate this" }));
 
@@ -347,7 +347,7 @@ describe("@RunbookAI Mention Intents", () => {
       expect(postArgs.text).toContain("Investigation Reused");
       const blocks = JSON.stringify(postArgs.blocks);
       expect(blocks).toContain("INV-001");
-      expect(blocks).toContain("already active in this channel");
+      expect(blocks).toContain("This investigation is already linked to this thread");
       // A reused investigation must NOT get a duplicate incident card.
       const cardCalls = (client.chat.postMessage as any).mock.calls.filter(
         (call: any) => JSON.stringify(call[0].blocks ?? []).includes("Investigation Card"),

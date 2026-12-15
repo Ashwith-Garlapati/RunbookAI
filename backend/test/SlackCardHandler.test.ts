@@ -4,6 +4,7 @@ import { SlackIncidentCardService } from "../services/SlackIncidentCardService.j
 import { InvestigationStatus } from "../domains/investigation/InvestigationStatus.js";
 import type { IDomainEvent } from "../domains/investigation/interfaces.js";
 import type { Investigation } from "../domains/investigation/Investigation.js";
+import type { InvestigationService } from "../domains/investigation/InvestigationService.js";
 
 function createMockInvestigation(metadata: Record<string, unknown> = {}): Investigation {
   return {
@@ -13,10 +14,10 @@ function createMockInvestigation(metadata: Record<string, unknown> = {}): Invest
   } as unknown as Investigation;
 }
 
-function createMockInvestigationService(investigation: Investigation) {
+function createMockInvestigationService(investigation: Investigation): InvestigationService {
   return {
     getInvestigation: vi.fn(async () => investigation),
-  };
+  } as unknown as InvestigationService;
 }
 
 function createMockClient() {
@@ -147,6 +148,76 @@ describe("SlackCardHandler - incident card lifecycle", () => {
 
     expect(client.chat.update).not.toHaveBeenCalled();
     expect(client.pins.remove).not.toHaveBeenCalled();
+  });
+
+  it("surfaces a failed external call so the durable event is retried, then succeeds", async () => {
+    const investigation = createMockInvestigation({
+      slackChannelId: "C12345", teamId: "T1",
+      slackCardTs: "123.456",
+    });
+    const handler = new SlackCardHandler(
+      provider,
+      createMockInvestigationService(investigation),
+    );
+    const event = createResolvedEvent();
+
+    // Crash point: the Slack call dies before it completes. The handler must
+    // not swallow this, otherwise the relay would acknowledge a side effect
+    // that never happened.
+    (client.chat.update as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("slack unavailable"),
+    );
+    await expect(handler.handle(event)).rejects.toThrow("slack unavailable");
+    expect(client.chat.update).toHaveBeenCalledTimes(1);
+
+    // Redelivery of the same durable event runs the side effect again.
+    await handler.handle(event);
+    expect(client.chat.update).toHaveBeenCalledTimes(2);
+
+    const calls = (client.chat.update as ReturnType<typeof vi.fn>).mock.calls;
+    expect(calls[0]![0]).toEqual(calls[1]![0]);
+    expect(calls[1]![0]).toMatchObject({ channel: "C12345", ts: "123.456" });
+  });
+
+  it("redelivery after a restart hits the same provider target with identical content", async () => {
+    const investigation = createMockInvestigation({
+      slackChannelId: "C12345", teamId: "T1",
+      slackCardTs: "123.456",
+    });
+    const event = createResolvedEvent();
+
+    // Two independent handler instances model a process restart: the in-memory
+    // dedupe set is empty, so provider idempotency is what keeps Slack correct.
+    await new SlackCardHandler(
+      provider,
+      createMockInvestigationService(investigation),
+    ).handle(event);
+    await new SlackCardHandler(
+      provider,
+      createMockInvestigationService(investigation),
+    ).handle(event);
+
+    const calls = (client.chat.update as ReturnType<typeof vi.fn>).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0]![0]).toEqual(calls[1]![0]);
+  });
+
+  it("treats an already-removed pin as success on redelivery", async () => {
+    const investigation = createMockInvestigation({
+      slackChannelId: "C12345", teamId: "T1",
+      slackCardTs: "123.456",
+    });
+    const handler = new SlackCardHandler(
+      provider,
+      createMockInvestigationService(investigation),
+    );
+
+    (client.pins.remove as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("not_pinned"),
+    );
+
+    await expect(handler.handle(createRunbookAttachedEvent())).resolves.toBeUndefined();
+    expect(client.pins.remove).toHaveBeenCalledTimes(1);
   });
 });
 

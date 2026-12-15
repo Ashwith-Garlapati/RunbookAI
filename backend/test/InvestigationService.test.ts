@@ -11,6 +11,7 @@ import { InvestigationReport } from "../domains/investigation/InvestigationRepor
 import { RunbookReference } from "../domains/investigation/RunbookReference.js";
 import type { Investigation } from "../domains/investigation/Investigation.js";
 import type { IInvestigationRepository } from "../domains/investigation/InvestigationRepository.js";
+import { InMemoryInvestigationRepository } from "./support/InMemoryInvestigationRepository.js";
 import type {
   IFindingRepository,
   IReportRepository,
@@ -27,22 +28,7 @@ function createTestTrigger() {
 }
 
 function createMockRepository(): IInvestigationRepository {
-  const store = new Map<string, Investigation>();
-  return {
-    create: vi.fn(async (inv) => {
-      store.set(inv.id, inv);
-      return inv;
-    }),
-    update: vi.fn(async (inv) => {
-      store.set(inv.id, inv);
-      return inv;
-    }),
-    findById: vi.fn(async (id) => store.get(id) ?? null),
-    findByStatus: vi.fn(async () => []),
-    findActive: vi.fn(async () => []),
-    findCompleted: vi.fn(async () => []),
-    delete: vi.fn(async () => {}),
-  };
+  return new InMemoryInvestigationRepository();
 }
 
 function createMockFindingRepository(): IFindingRepository {

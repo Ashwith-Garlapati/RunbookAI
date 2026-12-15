@@ -77,7 +77,29 @@ export class IncidentCoordinator {
         });
         return existing;
       }
-      await this._idempotency.claim(params.teamId, params.idempotencyKey);
+      // A declare claim is only needed until the incident row exists (the row
+      // itself carries the key and has a unique index). Allow stale takeover
+      // so a crash between claim and persistence cannot block retries for days.
+      const claimed = await this._idempotency.claim(
+        params.teamId,
+        params.idempotencyKey,
+        undefined,
+        { staleAfterMs: 5 * 60 * 1000 },
+      );
+      if (!claimed) {
+        // Another request won the idempotency race - check repo again
+        const existingAfterRace = await this._repo.findByIdempotencyKey(params.teamId, params.idempotencyKey);
+        if (existingAfterRace) {
+          logger.info("Coordinator", "DeclareIdempotentHitAfterRace", {
+            correlationId: ctx.correlationId,
+            incidentId: existingAfterRace.id,
+          });
+          return existingAfterRace;
+        }
+        // Race window: key claimed but incident not yet persisted. This should be rare.
+        // Throw to let caller retry (they'll hit the repo check on retry).
+        throw new Error("Idempotency key claimed by concurrent request; retry");
+      }
     }
     try {
       const incident = Incident.declare(params);
@@ -114,83 +136,116 @@ export class IncidentCoordinator {
     op: IncidentOperation,
     incidentId: IncidentId,
     fn: (incident: Incident) => unknown,
+    options: { trustedInternal?: boolean } = {},
   ): Promise<Incident> {
+    // Authorize before consuming an idempotency key, otherwise an unauthorized
+    // actor can poison a legitimate actor's key and suppress their mutation.
+    // Only explicit backend orchestration methods may opt into trustedInternal;
+    // team isolation, aggregate invariants, persistence and event publication
+    // remain enforced for those calls.
+    const incident = await this.load(incidentId);
+    this.ensureTeam(incident.teamId, ctx.teamId);
+    if (!options.trustedInternal) {
+      const level = await this._membership.resolveLevel(ctx.teamId, ctx.actor, incident);
+      if (!canPerform(level, op)) {
+        logger.warn("Coordinator", "Unauthorized", {
+          correlationId: ctx.correlationId,
+          incidentId,
+          op,
+          userId: ctx.actor,
+          level,
+        });
+        throw new IncidentAuthorizationError(op, level);
+      }
+    }
     if (ctx.idempotencyKey) {
-      const claimed = await this._idempotency.claim(ctx.teamId, `${op}:${ctx.idempotencyKey}`);
+      // Successful mutation keys remain permanent for the store's retention
+      // window. Unlike the declare path (which can recover by looking up the
+      // durable Incident row), a generic mutation cannot safely be replayed
+      // merely because its claim is old: the original mutation may have
+      // committed before the process crashed.
+      const claimed = await this._idempotency.claim(
+        ctx.teamId,
+        `${op}:${ctx.idempotencyKey}`,
+      );
       if (!claimed) {
-        const current = await this.load(incidentId);
         logger.info("Coordinator", "MutationIdempotentHit", {
           correlationId: ctx.correlationId,
           incidentId,
           op,
         });
-        return current;
+        return incident;
       }
-    }
-    const incident = await this.load(incidentId);
-    this.ensureTeam(incident.teamId, ctx.teamId);
-    const level = await this._membership.resolveLevel(ctx.teamId, ctx.actor, incident);
-    if (!canPerform(level, op)) {
-      logger.warn("Coordinator", "Unauthorized", {
-        correlationId: ctx.correlationId,
-        incidentId,
-        op,
-        userId: ctx.actor,
-        level,
-      });
-      throw new IncidentAuthorizationError(op, level);
     }
     // Optimistic concurrency: at most one retry on a fresh snapshot. The
     // stale aggregate (with its uncommitted events) is discarded, so a
-    // retried mutation can never publish phantom timeline entries. If the
-    // operation is no longer valid on new state, its own validation throws.
-    // Stale validation failures (e.g. a transition that became legal while
-    // we held old state) reload once and revalidate instead of failing.
-    for (let attempt = 1; ; attempt += 1) {
-      const target = attempt === 1 ? incident : await this.load(incidentId);
-      if (attempt > 1) {
-        this.ensureTeam(target.teamId, ctx.teamId);
-        // Membership may have changed while we held stale state — re-resolve
-        // against the fresh snapshot and re-check before retrying.
-        const retryLevel = await this._membership.resolveLevel(ctx.teamId, ctx.actor, target);
-        if (!canPerform(retryLevel, op)) {
-          logger.warn("Coordinator", "Unauthorized", {
+    // retried mutation can never publish phantom timeline entries. If an
+    // operation fails before persistence, release its idempotency claim so a
+    // corrected/retried request is not permanently suppressed. Once the
+    // aggregate write commits, retain the key even if event publication fails.
+    let persisted = false;
+    try {
+      for (let attempt = 1; ; attempt += 1) {
+        const target = attempt === 1 ? incident : await this.load(incidentId);
+        if (attempt > 1) {
+          this.ensureTeam(target.teamId, ctx.teamId);
+          // Membership may have changed while we held stale state — re-resolve
+          // against the fresh snapshot and re-check before retrying.
+          if (!options.trustedInternal) {
+            const retryLevel = await this._membership.resolveLevel(ctx.teamId, ctx.actor, target);
+            if (!canPerform(retryLevel, op)) {
+              logger.warn("Coordinator", "Unauthorized", {
+                correlationId: ctx.correlationId,
+                incidentId,
+                op,
+                userId: ctx.actor,
+                level: retryLevel,
+              });
+              throw new IncidentAuthorizationError(op, retryLevel);
+            }
+          }
+        }
+        try {
+          await fn(target);
+        } catch (error) {
+          if (isStaleTransition(error) && attempt < 2) {
+            logger.info("Coordinator", "StaleValidationRetry", {
+              correlationId: ctx.correlationId,
+              incidentId,
+              op,
+            });
+            continue;
+          }
+          throw error;
+        }
+        try {
+          await this._repo.update(target);
+          persisted = true;
+          await this._bus.publishAll(target.pullEvents());
+          return target;
+        } catch (error) {
+          if (!(error instanceof IncidentVersionConflictError) || attempt >= 2) throw error;
+          logger.info("Coordinator", "VersionConflictRetry", {
             correlationId: ctx.correlationId,
             incidentId,
             op,
-            userId: ctx.actor,
-            level: retryLevel,
+            expectedVersion: error.expectedVersion,
+            currentVersion: error.currentVersion,
           });
-          throw new IncidentAuthorizationError(op, retryLevel);
         }
       }
-      try {
-        await fn(target);
-      } catch (error) {
-        if (isStaleTransition(error) && attempt < 2) {
-          logger.info("Coordinator", "StaleValidationRetry", {
+    } catch (error) {
+      if (ctx.idempotencyKey && !persisted) {
+        await this._idempotency.release(ctx.teamId, `${op}:${ctx.idempotencyKey}`).catch((releaseError) => {
+          logger.warn("Coordinator", "IdempotencyReleaseFailed", {
             correlationId: ctx.correlationId,
             incidentId,
             op,
+            error: releaseError instanceof Error ? releaseError.message : String(releaseError),
           });
-          continue;
-        }
-        throw error;
-      }
-      try {
-        await this._repo.update(target);
-        await this._bus.publishAll(target.pullEvents());
-        return target;
-      } catch (error) {
-        if (!(error instanceof IncidentVersionConflictError) || attempt >= 2) throw error;
-        logger.info("Coordinator", "VersionConflictRetry", {
-          correlationId: ctx.correlationId,
-          incidentId,
-          op,
-          expectedVersion: error.expectedVersion,
-          currentVersion: error.currentVersion,
         });
       }
+      throw error;
     }
   }
 
@@ -410,6 +465,229 @@ export class IncidentCoordinator {
     return this.mutate(ctx, "add_message_ref", incidentId, (i) => i.addMessageRef(ctx.actor, ref));
   }
 
+  async setInvestigationId(ctx: CoordinatorContext, incidentId: IncidentId, investigationId: string | null): Promise<Incident> {
+    return this.mutate(ctx, "set_investigation_id", incidentId, (i) => i.setInvestigationId(ctx.actor, investigationId));
+  }
+
+  /**
+   * Links the primary Investigation created by the trusted provisioning
+   * workflow. This is not the user-facing setInvestigationId operation:
+   * provisioning is allowed for an authorized incident reporter (Member),
+   * while manual reassociation requires Responder permission. Team isolation
+   * and the aggregate's immutable-primary-link invariant still apply.
+   */
+  async setPrimaryInvestigationIdFromProvisioning(
+    ctx: CoordinatorContext,
+    incidentId: IncidentId,
+    investigationId: string,
+  ): Promise<Incident> {
+    if (!investigationId.trim()) throw new Error("Primary investigation ID is required");
+    return this.mutate(
+      ctx,
+      "set_investigation_id",
+      incidentId,
+      (incident) => incident.setInvestigationId(ctx.actor, investigationId),
+      { trustedInternal: true },
+    );
+  }
+
+  // ---------- external identity mapping ----------
+
+  /**
+   * Links an external incident identity to this incident.
+   * Enforces database-level uniqueness via the dedicated ExternalIncidentIdentity collection.
+   * Returns the incident with updated state, or throws if conflict detected.
+   */
+  async linkExternalIdentity(
+    ctx: CoordinatorContext,
+    incidentId: IncidentId,
+    provider: string,
+    providerAccountId: string,
+    externalIncidentId: string,
+    metadata?: Record<string, unknown>,
+  ): Promise<Incident> {
+    // Do not mutate the external-identity collection until the caller is
+    // authorized against the incident and workspace.
+    const target = await this.load(incidentId);
+    this.ensureTeam(target.teamId, ctx.teamId);
+    const level = await this._membership.resolveLevel(ctx.teamId, ctx.actor, target);
+    if (!canPerform(level, "link_external_identity")) {
+      throw new IncidentAuthorizationError("link_external_identity", level);
+    }
+
+    // The dedicated mapping has a natural unique identity and is itself the
+    // idempotency primitive for this operation. Do not let a stale generic UI
+    // mutation claim block repair after a crash between the mapping write and
+    // the Incident aggregate write.
+    const recoveryContext: CoordinatorContext = {
+      teamId: ctx.teamId,
+      actor: ctx.actor,
+      correlationId: ctx.correlationId,
+    };
+
+    // First, try to link in the dedicated collection (enforces uniqueness)
+    const linkResult = await this._repo.linkExternalIdentity({
+      teamId: ctx.teamId,
+      provider,
+      providerAccountId,
+      externalIncidentId,
+      internalIncidentId: incidentId,
+      ...(metadata ? { metadata } : {}),
+    });
+
+    if (linkResult.kind === "conflict") {
+      throw new Error(
+        `External identity ${provider}:${providerAccountId}:${externalIncidentId} is already linked to incident ${linkResult.existingInternalIncidentId}`,
+      );
+    }
+
+    // If already linked to this incident (idempotent), just reload and return
+    if (linkResult.kind === "already_linked") {
+      const current = await this.load(incidentId);
+      this.ensureTeam(current.teamId, ctx.teamId);
+      // The external identity collection and Incident aggregate are separate
+      // writes. If a previous attempt persisted the mapping but crashed before
+      // updating the aggregate, repair the aggregate on this replay.
+      if (current.hasExternalIdentity(provider, providerAccountId, externalIncidentId)) {
+        return current;
+      }
+      return this.mutate(recoveryContext, "link_external_identity", incidentId, (incident) => {
+        incident.linkExternalIdentity(ctx.actor, provider, providerAccountId, externalIncidentId);
+      });
+    }
+
+    // New link created - update the aggregate's local state. If the aggregate
+    // mutation fails (for example, membership changed between the preflight
+    // check and mutate's own authorization), compensate the newly-created
+    // mapping. Replays of an existing mapping are intentionally not removed:
+    // they may be repairing a prior crash between the two writes.
+    try {
+      return await this.mutate(recoveryContext, "link_external_identity", incidentId, (incident) => {
+        incident.linkExternalIdentity(ctx.actor, provider, providerAccountId, externalIncidentId);
+      });
+    } catch (error) {
+      if (linkResult.kind === "linked") {
+        // A repository update may have committed before event publication
+        // failed. Only compensate when a fresh read proves the aggregate does
+        // NOT contain the link. On read failure, keep the mapping so a retry
+        // can reconcile it rather than risking a committed aggregate without
+        // its external identity row.
+        let aggregateContainsLink = true;
+        try {
+          const latest = await this._repo.findById(incidentId);
+          aggregateContainsLink = Boolean(
+            latest?.hasExternalIdentity(provider, providerAccountId, externalIncidentId),
+          );
+        } catch {
+          aggregateContainsLink = true;
+        }
+
+        if (!aggregateContainsLink) {
+          const deleted = await this._repo.unlinkExternalIdentity({
+            teamId: ctx.teamId,
+            provider,
+            providerAccountId,
+            externalIncidentId,
+            internalIncidentId: incidentId,
+          });
+          if (!deleted) {
+            logger.warn("Coordinator", "ExternalIdentityLinkCompensationNotFound", {
+              correlationId: ctx.correlationId,
+              incidentId,
+              provider,
+              providerAccountId,
+              externalIncidentId,
+            });
+          }
+        }
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Unlinks an external incident identity from this incident.
+   */
+  async unlinkExternalIdentity(
+    ctx: CoordinatorContext,
+    incidentId: IncidentId,
+    provider: string,
+    providerAccountId: string,
+    externalIncidentId: string,
+  ): Promise<Incident> {
+    // Authorization must precede the lookup/delete sequence so an
+    // unauthorized actor cannot mutate shared identity mappings.
+    const target = await this.load(incidentId);
+    this.ensureTeam(target.teamId, ctx.teamId);
+    const level = await this._membership.resolveLevel(ctx.teamId, ctx.actor, target);
+    if (!canPerform(level, "unlink_external_identity")) {
+      throw new IncidentAuthorizationError("unlink_external_identity", level);
+    }
+
+    const owner = await this._repo.findIncidentByExternalIdentity({
+      teamId: ctx.teamId,
+      provider,
+      providerAccountId,
+      externalIncidentId,
+    });
+    if (owner && owner !== incidentId) {
+      throw new Error(
+        `External identity ${provider}:${providerAccountId}:${externalIncidentId} belongs to incident ${owner}`,
+      );
+    }
+
+    // The two persisted sides are naturally idempotent. Bypass a generic
+    // mutation claim so a retry can finish unlinking after a crash between
+    // the aggregate write and deleting the mapping row.
+    const recoveryContext: CoordinatorContext = {
+      teamId: ctx.teamId,
+      actor: ctx.actor,
+      correlationId: ctx.correlationId,
+    };
+
+    const aggregateHasIdentity = target.hasExternalIdentity(provider, providerAccountId, externalIncidentId);
+    if (!aggregateHasIdentity && owner !== incidentId) {
+      throw new Error(
+        `External identity ${provider}:${providerAccountId}:${externalIncidentId} not found on incident ${incidentId}`,
+      );
+    }
+
+    // Remove aggregate state first. If the process crashes before deleting the
+    // unique mapping row, a retry can still find owner===incidentId and finish
+    // the cleanup. Deleting the mapping first could strand stale aggregate data.
+    if (aggregateHasIdentity) {
+      await this.mutate(recoveryContext, "unlink_external_identity", incidentId, (incident) => {
+        incident.unlinkExternalIdentity(ctx.actor, provider, providerAccountId, externalIncidentId);
+      });
+    }
+
+    if (owner === incidentId) {
+      await this._repo.unlinkExternalIdentity({
+        teamId: ctx.teamId,
+        provider,
+        providerAccountId,
+        externalIncidentId,
+        internalIncidentId: incidentId,
+      });
+    }
+
+    return this.load(incidentId);
+  }
+
+  /**
+   * Syncs the incident's external identities with the persisted state.
+   * Useful for reconciliation after recovery or migration.
+   */
+  async syncExternalIdentities(
+    ctx: CoordinatorContext,
+    incidentId: IncidentId,
+  ): Promise<Incident> {
+    const identities = await this._repo.listExternalIdentities(ctx.teamId, incidentId);
+    return this.mutate(ctx, "sync_external_identities", incidentId, (incident) => {
+      incident.syncExternalIdentities(identities);
+    });
+  }
+
   // ---------- resolution lifecycle ----------
 
   async resolve(
@@ -453,7 +731,9 @@ export class IncidentCoordinator {
   }
 
   private ensureTeam(actual: TeamId, expected: TeamId): void {
-    if (actual !== expected) throw new Error("Incident belongs to a different workspace");
+    if (actual !== expected) {
+      throw new Error("Incident belongs to a different team; the incident is in a different workspace");
+    }
   }
 
   private async authorize(ctx: CoordinatorContext, op: IncidentOperation): Promise<void> {

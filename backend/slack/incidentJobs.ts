@@ -34,6 +34,10 @@ export interface IncidentJobContext {
   readonly coordinator: IncidentCoordinator;
   readonly clients: SlackClientProvider;
   readonly resolveDefaultCommander?: (teamId: string) => Promise<string | null>;
+  /** Unified provisioning workflow for declare jobs (stable key: slack:${teamId}:${trigger_id}). */
+  readonly provisioningWorkflow?: {
+    provision(params: import("../domains/incident/IncidentProvisioningWorkflow.js").ProvisionIncidentParams): Promise<import("../domains/incident/IncidentProvisioningWorkflow.js").ProvisioningResult>;
+  };
 }
 
 export type IncidentJobOp =
@@ -49,7 +53,8 @@ export type IncidentJobOp =
   | "close"
   | "rename"
   | "link"
-  | "accept";
+  | "accept"
+  | "set_investigation_id";
 
 export interface IncidentJobDescriptor {
   readonly key: string;
@@ -107,6 +112,9 @@ export async function runIncidentJob(
     case "accept":
       await runAccept(ctx, slack, job);
       return;
+    case "set_investigation_id":
+      await runSetInvestigationId(ctx, slack, job);
+      return;
     default:
       throw new Error(`Unknown incident job op: ${String((job as { op?: unknown }).op)}`);
   }
@@ -154,6 +162,51 @@ async function runDeclare(
   const teamId = job.teamId;
   const userId = str(p.userId);
   const idempotencyKey = str(p.idempotencyKey);
+
+  // Prefer the unified provisioning workflow when available.
+  // Stable key format: slack:${teamId}:${trigger_id} (extracted from job key).
+  // The workflow handles declare, channel creation, investigation, and control message atomically.
+  if (ctx.provisioningWorkflow) {
+    try {
+      const severity = parseSeverity(p.severity);
+      const defaultCommander =
+        (await ctx.resolveDefaultCommander?.(teamId).catch(() => null)) ?? userId;
+      const slackClient = await ctx.clients.forTeam(teamId);
+
+      const result = await ctx.provisioningWorkflow.provision({
+        teamId,
+        title: str(p.title),
+        description: str(p.description),
+        affectedService: str(p.service),
+        ...(severity ? { severity } : {}),
+        reporterId: userId,
+        originChannelId: strOrNull(p.originChannelId),
+        originMessageTs: strOrNull(p.originMessageTs),
+        idempotencyKey: idempotencyKey || `slack:${teamId}:${job.key}`,
+        correlationId: newCorrelationId(),
+        actor: userId,
+        defaultCommanderId: defaultCommander || userId,
+        slackClient: slackClient as unknown as import("../slack/SlackChannelManager.js").ChannelClientLike,
+      });
+
+      if (result.status !== "COMPLETED") {
+        logger.warn("IncidentJobs", "WorkflowDeclareNotCompleted", {
+          status: result.status,
+          error: result.error,
+        });
+        // Fallback to legacy path for non-terminal statuses
+        // (RETRYABLE/IN_PROGRESS/CONFLICT will be retried by the gateway)
+      }
+      return;
+    } catch (workflowError) {
+      logger.warn("IncidentJobs", "WorkflowDeclareFailedFallingBack", {
+        reason: workflowError instanceof Error ? workflowError.message : String(workflowError),
+      });
+      // Fall through to legacy path
+    }
+  }
+
+  // Legacy direct-declare path (kept for compatibility / when workflow unavailable)
   try {
     const defaultCommander =
       (await ctx.resolveDefaultCommander?.(teamId).catch(() => null)) ?? userId;
@@ -494,5 +547,30 @@ async function refreshControlFrom(
       incidentId,
       reason: error instanceof Error ? error.message : String(error),
     });
+  }
+}
+
+async function runSetInvestigationId(
+  ctx: IncidentJobContext,
+  slack: AnyClient,
+  job: IncidentJobDescriptor,
+): Promise<void> {
+  const p = job.params;
+  const teamId = job.teamId;
+  const userId = str(p.userId);
+  const incidentId = str(p.incidentId);
+  const investigationId = str(p.investigationId);
+  try {
+    await ctx.coordinator.setInvestigationId(ctxFor(teamId, userId), incidentId, investigationId);
+    logger.info("IncidentJobs", "SetInvestigationId", { incidentId, investigationId });
+    await refreshControlFrom(ctx, slack, incidentId, teamId);
+  } catch (error) {
+    logger.warn("IncidentJobs", "SetInvestigationIdFailed", {
+      incidentId,
+      investigationId,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    const incident = await ctx.coordinator.get(incidentId, teamId).catch(() => null);
+    await notifyFailure(slack, incident?.channelId ?? null, userId, "Could not link investigation to incident.");
   }
 }

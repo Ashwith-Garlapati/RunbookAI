@@ -98,3 +98,49 @@ export class InvalidTransitionError extends Error {
     this.to = to;
   }
 }
+
+/**
+ * Thrown when an optimistic concurrency control conflict is detected
+ * during Investigation update (version mismatch).
+ */
+export class InvestigationConcurrencyError extends Error {
+  readonly expectedVersion: number;
+  readonly currentVersion: number;
+
+  constructor(expectedVersion: number, currentVersion: number) {
+    super(`Investigation version conflict: expected ${expectedVersion}, found ${currentVersion}`);
+    this.name = "InvestigationConcurrencyError";
+    this.expectedVersion = expectedVersion;
+    this.currentVersion = currentVersion;
+  }
+}
+
+/**
+ * Thrown when an idempotency key is supplied without a tenant (teamId).
+ * Idempotency is tenant-scoped: the same key in two teams must not collide,
+ * so a missing teamId makes the request ambiguous and unsafe to persist.
+ */
+export class MissingIdempotencyTeamError extends Error {
+  constructor() {
+    super("idempotencyKey requires a teamId in context");
+    this.name = "MissingIdempotencyTeamError";
+  }
+}
+
+/**
+ * Thrown when an idempotency key conflict is detected during Investigation creation.
+ * Same idempotency key exists for the same team with a different fingerprint/payload.
+ */
+export class IdempotencyConflictError extends Error {
+  readonly teamId: string;
+  readonly idempotencyKey: string;
+  readonly existingInvestigationId: string;
+
+  constructor(teamId: string, idempotencyKey: string, existingInvestigationId: string) {
+    super(`Idempotency conflict: same key "${idempotencyKey}" for team "${teamId}" with different payload; existing investigation: ${existingInvestigationId}`);
+    this.name = "IdempotencyConflictError";
+    this.teamId = teamId;
+    this.idempotencyKey = idempotencyKey;
+    this.existingInvestigationId = existingInvestigationId;
+  }
+}

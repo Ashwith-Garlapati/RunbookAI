@@ -123,6 +123,20 @@ const ActivityEntrySchema = new Schema(
   { _id: false },
 );
 
+/**
+ * External identity mapping for cross-system incident correlation.
+ * Maps (provider, providerAccountId, externalIncidentId) -> internal incident _id
+ */
+const ExternalIdentitySchema = new Schema(
+  {
+    provider: { type: String, required: true },
+    providerAccountId: { type: String, required: true },
+    externalIncidentId: { type: String, required: true },
+    linkedAt: { type: Date, required: true, default: Date.now },
+  },
+  { _id: false },
+);
+
 const TransitionSchema = new Schema(
   {
     from: String,
@@ -170,6 +184,7 @@ const IncidentSchema = new Schema(
     nextUpdateFor: { type: String, default: null },
     investigationId: { type: String, default: null },
     idempotencyKey: { type: String, default: null },
+    externalIdentities: { type: [ExternalIdentitySchema], default: [] },
     createdAt: { type: Date, required: true },
     updatedAt: { type: Date, required: true },
     version: { type: Number, required: true, default: 1 },
@@ -178,9 +193,23 @@ const IncidentSchema = new Schema(
 );
 
 IncidentSchema.index({ teamId: 1, status: 1 });
-IncidentSchema.index({ teamId: 1, channelId: 1 }, { sparse: true });
+IncidentSchema.index(
+  { teamId: 1, channelId: 1 },
+  { partialFilterExpression: { channelId: { $type: "string" } }, name: "idx_incident_channel_v2" },
+);
 IncidentSchema.index({ teamId: 1, createdAt: -1 });
-IncidentSchema.index({ teamId: 1, idempotencyKey: 1 }, { sparse: true });
-IncidentSchema.index({ teamId: 1, status: 1, nextUpdateAt: 1 }, { sparse: true });
+// Unique partial index: enforces idempotency key uniqueness only when idempotencyKey is present
+IncidentSchema.index(
+  { teamId: 1, idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $type: "string" } },
+    name: "idx_incident_idempotency_v2",
+  }
+);
+IncidentSchema.index(
+  { teamId: 1, status: 1, nextUpdateAt: 1 },
+  { partialFilterExpression: { nextUpdateAt: { $type: "date" } }, name: "idx_incident_next_update_v2" },
+);
 
 export const IncidentModel = mongoose.model("Incident", IncidentSchema);

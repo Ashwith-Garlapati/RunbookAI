@@ -92,7 +92,7 @@ export class MongoJobStore implements IJobStore {
           leaseExpires: new Date(now.getTime() + leaseMs),
         },
       },
-      { sort: { createdAt: 1 }, new: true },
+      { sort: { createdAt: 1 }, returnDocument: "after" },
     ).lean();
     if (!doc) return null;
     return {

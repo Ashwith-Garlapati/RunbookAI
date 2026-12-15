@@ -57,8 +57,9 @@ export function createSlackAuthorize(deps: SlackAuthorizeDeps): Authorize<boolea
       if (typeof auth.bot_id !== "string" || auth.bot_id.length === 0) {
         throw new Error(`Could not resolve bot id for team ${teamId}`);
       }
-      botId = auth.bot_id;
-      botIdCache.set(teamId, botId);
+      const resolvedBotId = auth.bot_id;
+      botId = resolvedBotId;
+      botIdCache.set(teamId, resolvedBotId);
     }
 
     return {

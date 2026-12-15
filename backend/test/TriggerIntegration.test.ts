@@ -9,6 +9,7 @@ import { TriggerRegistry } from "../domains/trigger/TriggerRegistry.js";
 import { TriggerSource } from "../domains/investigation/TriggerSource.js";
 import { TriggerType } from "../domains/investigation/TriggerType.js";
 import type { InvestigationService } from "../domains/investigation/InvestigationService.js";
+import type { TriggerDispatchCreated } from "../domains/trigger/interfaces.js";
 
 function createMockInvestigationService(): InvestigationService {
   return {
@@ -67,8 +68,8 @@ describe("Slack Slash Command Trigger Integration", () => {
 
     const result = await dispatcher.dispatch(trigger);
 
-    expect(result.success).toBe(true);
-    expect(result.investigationId).toBeTruthy();
+    expect(result.kind).toBe("CREATED");
+    expect((result as TriggerDispatchCreated).investigationId).toBeTruthy();
     expect(service.createInvestigation).toHaveBeenCalled();
   });
 
@@ -181,8 +182,8 @@ describe("Slack Message Shortcut Trigger Integration", () => {
 
     const result = await dispatcher.dispatch(trigger);
 
-    expect(result.success).toBe(true);
-    expect(result.investigationId).toBeTruthy();
+    expect(result.kind).toBe("CREATED");
+    expect((result as TriggerDispatchCreated).investigationId).toBeTruthy();
     expect(service.createInvestigation).toHaveBeenCalled();
   });
 
@@ -269,8 +270,8 @@ describe("Slack @RunbookAI Mention Trigger Integration", () => {
 
     const result = await dispatcher.dispatch(trigger);
 
-    expect(result.success).toBe(true);
-    expect(result.investigationId).toBeTruthy();
+    expect(result.kind).toBe("CREATED");
+    expect((result as TriggerDispatchCreated).investigationId).toBeTruthy();
     expect(service.createInvestigation).toHaveBeenCalled();
   });
 
@@ -293,7 +294,7 @@ describe("Slack @RunbookAI Mention Trigger Integration", () => {
     expect(trigger.metadata.isThread).toBe(true);
 
     const result = await dispatcher.dispatch(trigger);
-    expect(result.success).toBe(true);
+    expect(result.kind).toBe("CREATED");
   });
 
   it("rejects mention without user", async () => {
@@ -393,8 +394,8 @@ describe("Full Trigger Pipeline Integration", () => {
 
     // Step 4: Dispatch
     const result = await dispatcher.dispatch(trigger);
-    expect(result.success).toBe(true);
-    expect(result.investigationId).toBeTruthy();
+    expect(result.kind).toBe("CREATED");
+    expect((result as TriggerDispatchCreated).investigationId).toBeTruthy();
 
     // Verify InvestigationService was called correctly
     expect(service.createInvestigation).toHaveBeenCalledTimes(1);

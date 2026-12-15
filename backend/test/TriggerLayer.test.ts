@@ -9,6 +9,12 @@ import { TriggerSource } from "../domains/investigation/TriggerSource.js";
 import { TriggerType } from "../domains/investigation/TriggerType.js";
 import type { ITriggerAdapter } from "../domains/trigger/interfaces.js";
 import type { InvestigationService } from "../domains/investigation/InvestigationService.js";
+import type {
+  TriggerDispatchCreated,
+  TriggerDispatchExistingIdempotent,
+  TriggerDispatchFailed,
+  TriggerDispatchRejected,
+} from "../domains/trigger/interfaces.js";
 
 function createValidTrigger(): Trigger {
   return Trigger.create({
@@ -157,15 +163,15 @@ describe("TriggerFactory", () => {
 });
 
 describe("TriggerDispatcher", () => {
-  it("dispatches a trigger and returns success", async () => {
+  it("dispatches a trigger and returns CREATED", async () => {
     const service = createMockInvestigationService();
     const dispatcher = new TriggerDispatcher(service);
     const trigger = createValidTrigger();
 
     const result = await dispatcher.dispatch(trigger);
 
-    expect(result.success).toBe(true);
-    expect(result.investigationId).toBe("inv-123");
+    expect(result.kind).toBe("CREATED");
+    expect((result as TriggerDispatchCreated).investigationId).toBe("inv-123");
     expect(result.triggerId).toBe(trigger.id);
     expect(service.createInvestigation).toHaveBeenCalled();
   });
@@ -228,7 +234,7 @@ describe("TriggerDispatcher", () => {
     expect(callArgs.severity).toBe("medium");
   });
 
-  it("returns error result when service throws", async () => {
+  it("returns FAILED result when service throws", async () => {
     const service = createMockInvestigationService();
     (service.createInvestigation as any).mockRejectedValue(new Error("Database error"));
     const dispatcher = new TriggerDispatcher(service);
@@ -236,8 +242,8 @@ describe("TriggerDispatcher", () => {
 
     const result = await dispatcher.dispatch(trigger);
 
-    expect(result.success).toBe(false);
-    expect(result.error).toBe("Database error");
+    expect(result.kind).toBe("FAILED");
+    expect((result as TriggerDispatchFailed).error).toBe("Database error");
   });
 
   it("preserves trigger metadata in investigation", async () => {
@@ -278,12 +284,11 @@ describe("TriggerDispatcher", () => {
 
     expect(service.createOrAssociateInvestigation).toHaveBeenCalledTimes(1);
     expect(service.createInvestigation).not.toHaveBeenCalled();
-    expect(result.associated).toBe(false);
-    expect(result.association).toBe("created");
-    expect(result.investigationId).toBe("inv-associated");
+    expect(result.kind).toBe("CREATED");
+    expect((result as TriggerDispatchCreated).investigationId).toBe("inv-associated");
   });
 
-  it("maps a reused acquisition into an associated result", async () => {
+  it("maps a reused acquisition into EXISTING_IDEMPOTENT_RESULT", async () => {
     const service = createMockInvestigationService() as any;
     service.createOrAssociateInvestigation = vi.fn(async () => ({
       kind: "reused",
@@ -300,13 +305,12 @@ describe("TriggerDispatcher", () => {
 
     const result = await dispatcher.dispatch(trigger, { associate: true });
 
-    expect(result.associated).toBe(true);
-    expect(result.association).toBe("channel");
-    expect(result.investigationId).toBe("inv-reused");
-    expect(result.candidates).toBeUndefined();
+    expect(result.kind).toBe("EXISTING_IDEMPOTENT_RESULT");
+    expect((result as TriggerDispatchExistingIdempotent).investigationId).toBe("inv-reused");
+    expect((result as TriggerDispatchExistingIdempotent).status).toBe("collecting_evidence");
   });
 
-  it("maps multiple candidates to a choose result", async () => {
+  it("maps multiple candidates to REJECTED result", async () => {
     const service = createMockInvestigationService() as any;
     service.createOrAssociateInvestigation = vi.fn(async () => ({
       kind: "needs_choice",
@@ -325,12 +329,8 @@ describe("TriggerDispatcher", () => {
 
     const result = await dispatcher.dispatch(trigger, { associate: true });
 
-    expect(result.success).toBe(true);
-    expect(result.associated).toBe(false);
-    expect(result.association).toBe("multiple");
-    expect(result.candidates).toHaveLength(2);
-    expect(result.candidates?.[0].investigationId).toBe("inv-1");
-    expect(result.candidates?.[1].investigationId).toBe("inv-2");
+    expect(result.kind).toBe("REJECTED");
+    expect((result as TriggerDispatchRejected).error).toContain("Multiple candidate");
   });
 });
 

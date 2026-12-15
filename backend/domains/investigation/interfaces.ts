@@ -21,6 +21,14 @@ export interface IDomainEvent {
   readonly eventType: string;
   readonly occurredAt: Date;
   readonly investigationId: InvestigationId;
+  readonly version: number;
+  /**
+   * Position among events of this SAME event type in the unsaved batch.
+   * 0 for the first event of a kind; >0 when one version bump emits the same
+   * kind twice. Used for timeline identity so unrelated events in the same
+   * batch (e.g. StatusChanged before InvestigationResolved) do not shift it.
+   */
+  readonly index?: number;
   readonly payload?: unknown;
 }
 

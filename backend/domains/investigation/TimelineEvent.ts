@@ -48,9 +48,11 @@ export class TimelineEvent {
     type: TimelineEventType;
     description: string;
     metadata?: Record<string, unknown>;
+    /** Optional stable ID for events that must be idempotent across retries. */
+    id?: TimelineEventId;
   }): TimelineEvent {
     return new TimelineEvent({
-      id: randomUUID(),
+      id: params.id ?? randomUUID(),
       investigationId: params.investigationId,
       type: params.type,
       timestamp: new Date(),

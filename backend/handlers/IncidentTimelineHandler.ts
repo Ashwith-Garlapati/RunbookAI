@@ -13,6 +13,8 @@
 
 import { randomUUID } from "node:crypto";
 
+import type { Block, KnownBlock } from "@slack/web-api";
+
 import type { IncidentDomainEvent } from "../domains/incident/IncidentEvents.js";
 import type { IIncidentEventHandler } from "../domains/incident/IncidentBus.js";
 import type { IncidentCoordinator } from "../domains/incident/IncidentCoordinator.js";
@@ -25,6 +27,7 @@ import { IncidentRole } from "../domains/incident/IncidentRoles.js";
 import { severityLabel } from "../domains/incident/IncidentSeverity.js";
 import { logger } from "../observability/logger.js";
 import { slackErrorCode } from "../slack/slackErrors.js";
+import { BoundedSet } from "../infrastructure/BoundedSet.js";
 
 export interface NotifyClient {
   chat: {
@@ -34,8 +37,8 @@ export interface NotifyClient {
 }
 
 /** Block Kit payloads are built as plain JSON; cast once at the API boundary. */
-function asBlocks(blocks: unknown[]): never[] {
-  return blocks as never[];
+function asBlocks(blocks: unknown[]): (Block | KnownBlock)[] {
+  return blocks as unknown as (Block | KnownBlock)[];
 }
 
 export class IncidentAuditHandler implements IIncidentEventHandler {
@@ -62,12 +65,19 @@ export class IncidentAuditHandler implements IIncidentEventHandler {
 }
 
 export class IncidentNotifier implements IIncidentEventHandler {
+  private readonly _notified = new BoundedSet(10_000);
+
   constructor(
     private readonly _coordinator: IncidentCoordinator,
     private readonly _clients: SlackClientProvider,
   ) {}
 
   async handle(event: IncidentDomainEvent): Promise<void> {
+    // Slack posts/DMs are side effects; at-least-once redelivery must not
+    // duplicate them. Cross-process dedupe is out of scope until the incident
+    // outbox exists (see docs/design-outbox-incident.md).
+    if (this._notified.has(event.eventId)) return;
+
     try {
       const incident = await this._coordinator.get(event.incidentId, event.teamId);
       // Commander-assignment DMs precede channel creation, so they bypass the
@@ -162,6 +172,7 @@ export class IncidentNotifier implements IIncidentEventHandler {
           blocks: asBlocks(buildControlBlocks(incident)),
         });
       }
+      this._notified.add(event.eventId);
     } catch (error) {
       logger.warn("IncidentNotifier", "NotifyFailed", {
         incidentId: event.incidentId,

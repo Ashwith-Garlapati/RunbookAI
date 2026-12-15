@@ -58,7 +58,7 @@ export function createTeamConfigRouter(deps: TeamConfigApiDeps): Router {
       const doc = await InstallationModel.findOneAndUpdate(
         { teamId },
         { $set: { defaultCommanderId: nextId } },
-        { new: true },
+        { returnDocument: "after" },
       );
       if (!doc) {
         res.status(404).json({ error: "installation not found" });

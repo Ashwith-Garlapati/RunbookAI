@@ -13,6 +13,7 @@ export type IncidentOperation =
   | "view"
   | "post_update"
   | "add_message_ref"
+  | "set_investigation_id"
   | "create_action"
   | "update_action"
   | "create_followup"
@@ -28,13 +29,17 @@ export type IncidentOperation =
   | "link_channel"
   | "resolve"
   | "cancel"
-  | "close";
+  | "close"
+  | "link_external_identity"
+  | "unlink_external_identity"
+  | "sync_external_identities";
 
 const MINIMUM_LEVEL: Readonly<Record<IncidentOperation, MembershipLevel>> = {
   declare: MembershipLevel.Member,
   view: MembershipLevel.Member,
   post_update: MembershipLevel.Member,
   add_message_ref: MembershipLevel.Member,
+  set_investigation_id: MembershipLevel.Responder,
   create_action: MembershipLevel.Responder,
   update_action: MembershipLevel.Responder,
   create_followup: MembershipLevel.Responder,
@@ -51,6 +56,9 @@ const MINIMUM_LEVEL: Readonly<Record<IncidentOperation, MembershipLevel>> = {
   resolve: MembershipLevel.Commander,
   cancel: MembershipLevel.Commander,
   close: MembershipLevel.Commander,
+  link_external_identity: MembershipLevel.Responder,
+  unlink_external_identity: MembershipLevel.Responder,
+  sync_external_identities: MembershipLevel.Responder,
 };
 
 export function canPerform(level: MembershipLevel, op: IncidentOperation): boolean {

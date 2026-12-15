@@ -37,7 +37,12 @@ import type { App } from "@slack/bolt";
 import type { TriggerRegistry } from "../domains/trigger/TriggerRegistry.js";
 import type { TriggerFactory } from "../domains/trigger/TriggerFactory.js";
 import type { TriggerDispatcher } from "../domains/trigger/TriggerDispatcher.js";
-import type { TriggerDispatchResult } from "../domains/trigger/interfaces.js";
+import type {
+  TriggerDispatchResult,
+  TriggerDispatchCreated,
+  TriggerDispatchExistingIdempotent,
+  isSuccessfulDispatch,
+} from "../domains/trigger/interfaces.js";
 import type { Trigger } from "../domains/investigation/Trigger.js";
 import type { InvestigationService } from "../domains/investigation/InvestigationService.js";
 import { InvestigationStatus } from "../domains/investigation/InvestigationStatus.js";
@@ -109,7 +114,7 @@ function registerSlashCommandHandlers(bolt: App, deps: SlackHandlerDeps): void {
 // ===========================
 
 function registerMentionHandler(bolt: App, deps: SlackHandlerDeps): void {
-  bolt.event("app_mention", async ({ event, client }) => {
+  bolt.event("app_mention", async ({ event, body, client }) => {
     const { registry, intentDetector } = deps;
 
     // Ignore bot messages to prevent loops
@@ -145,7 +150,7 @@ function registerMentionHandler(bolt: App, deps: SlackHandlerDeps): void {
 
     switch (intent) {
       case MentionIntent.Investigate:
-        await handleMentionInvestigate(deps, adapter, event, client, userId, channelId, trigger);
+        await handleMentionInvestigate(deps, adapter, event, body, client, userId, channelId, trigger);
         return;
       case MentionIntent.Question:
         await handleMentionQuestion(deps, event, client, userId, channelId, messageText);
@@ -169,6 +174,7 @@ async function handleMentionInvestigate(
   deps: SlackHandlerDeps,
   adapter: NonNullable<ReturnType<TriggerRegistry["findAdapter"]>>,
   event: any,
+  envelope: unknown,
   client: any,
   userId: string,
   channelId: string,
@@ -181,30 +187,58 @@ async function handleMentionInvestigate(
 
   try {
     // factory.create() re-adapts + validates through the Trigger Layer
-    const trigger = factory.create(adapter, event);
+    // Slack Bolt's `event` is only the inner app_mention payload. The full
+    // Events API envelope is in `body` and contains event_id, which is the
+    // durable delivery identity used for idempotency. Keep the inner event as
+    // a compatibility fallback for tests/older adapters.
+    const trigger = factory.create(adapter, envelope ?? event);
     log("Trigger", "Validated", { Source: "Slack", Type: "Mention" });
 
     // Mentions reuse an existing active investigation when one matches the
     // conversation (association handled by InvestigationService - not here).
     const result = await dispatcher.dispatch(trigger, { associate: true });
-    if (!result.success) {
+
+    // Handle explicit result kinds
+    if (result.kind === "FAILED") {
+      log("Investigation", "DispatchFailed", { kind: result.kind, error: result.error });
       await replyFailure(client, userId, channelId);
       return;
     }
 
-    log("Investigation", result.associated ? "Reused" : "Created", {
-      investigation: result.investigationId,
-      status: result.status,
-      association: result.association ?? "created",
+    if (result.kind === "REJECTED") {
+      // If there are candidates, ask the user to choose
+      if (result.candidates && result.candidates.length > 0) {
+        log("Investigation", "MultipleCandidates", { candidates: String(result.candidates.length) });
+        const threadTs = (event as any).thread_ts || event.ts;
+        await replyChooseInvestigation(client, channelId, userId, result.candidates, true);
+        return;
+      }
+      log("Investigation", "DispatchRejected", { error: result.error });
+      await replyFailure(client, userId, channelId);
+      return;
+    }
+
+    if (result.kind === "DUPLICATE_IN_PROGRESS") {
+      log("Investigation", "DuplicateDelivery", {});
+      await postEphemeralSafe(client, {
+        channel: channelId,
+        user: userId,
+        text: "⏳ This request is already being processed. Please wait...",
+      });
+      return;
+    }
+
+    // Successful dispatch - result has investigationId
+    const investigation = result as TriggerDispatchCreated | TriggerDispatchExistingIdempotent;
+    const isReused = investigation.kind === "EXISTING_IDEMPOTENT_RESULT";
+
+    log("Investigation", isReused ? "Reused" : "Created", {
+      investigation: investigation.investigationId,
+      status: investigation.status,
+      association: isReused ? "reused" : "created",
     });
 
     const threadTs = (event as any).thread_ts || event.ts;
-
-    // Multiple existing candidates - do NOT guess; ask the user to choose.
-    if ((result.candidates?.length ?? 0) > 0) {
-      await replyChooseInvestigation(client, channelId, userId, result.candidates ?? [], true);
-      return;
-    }
 
     // Post the investigation card ONLY when a brand-new investigation was
     // created. Reused investigations are already tracked in the conversation,
@@ -212,27 +246,27 @@ async function handleMentionInvestigate(
     // investigation confirmation. The card is the durable investigation
     // record - it stays PUBLIC; only the conversational confirmation below
     // is ephemeral.
-    if (!result.associated) {
+    if (!isReused) {
       let cardTs: string | null = null;
       try {
         cardTs = await cardService.postInvestigationCard({
           channelId,
           threadTs,
-          title: String(adaptedTrigger.payload.messageText ?? result.investigationId),
-          investigationId: result.investigationId,
-          status: result.status,
+          title: String(adaptedTrigger.payload.messageText ?? investigation.investigationId),
+          investigationId: investigation.investigationId,
+          status: investigation.status,
           pin: !!event.thread_ts,
         });
 
         if (cardTs) {
           await investigationService.updateInvestigationMetadata(
-            result.investigationId,
+            investigation.investigationId,
             "slackCardTs",
             cardTs,
           );
         }
       } catch (error) {
-        log("Slack", "CardPostFailed", { investigation: result.investigationId });
+        log("Slack", "CardPostFailed", { investigation: investigation.investigationId });
       }
     }
 
@@ -240,8 +274,8 @@ async function handleMentionInvestigate(
       channel: channelId,
       user: userId,
       thread_ts: threadTs,
-      text: result.associated ? "🔁 Investigation Reused" : "✅ Investigation Created",
-      blocks: buildAcquiredBlocks(result),
+      text: isReused ? "🔁 Investigation Reused" : "✅ Investigation Created",
+      blocks: buildAcquiredBlocks(investigation),
     });
   } catch (error) {
     await replyFailure(client, userId, channelId);
@@ -423,33 +457,37 @@ function registerShortcutHandler(bolt: App, deps: SlackHandlerDeps): void {
       // Shortcuts share the SAME association logic as mentions: existing
       // active investigations are reused when they match the conversation.
       const result = await dispatcher.dispatch(trigger, { associate: true });
-      if (!result.success) {
+
+      if (result.kind === "FAILED" || result.kind === "REJECTED") {
+        log("Investigation", "DispatchFailed", { kind: result.kind, error: result.error });
         await replyFailure(client, userId, channelId);
         return;
       }
 
-      log("Investigation", result.associated ? "Reused" : "Created", {
-        investigation: result.investigationId,
-        status: result.status,
-        association: result.association ?? "created",
-      });
-
-      if ((result.candidates?.length ?? 0) > 0) {
-        await replyChooseInvestigation(
-          client,
-          channelId,
-          userId,
-          result.candidates ?? [],
-          true,
-        );
+      if (result.kind === "DUPLICATE_IN_PROGRESS") {
+        log("Investigation", "DuplicateDelivery", {});
+        await postEphemeralSafe(client, {
+          channel: channelId,
+          user: userId,
+          text: "⏳ This request is already being processed. Please wait...",
+        });
         return;
       }
+
+      const investigation = result as TriggerDispatchCreated | TriggerDispatchExistingIdempotent;
+      const isReused = investigation.kind === "EXISTING_IDEMPOTENT_RESULT";
+
+      log("Investigation", isReused ? "Reused" : "Created", {
+        investigation: investigation.investigationId,
+        status: investigation.status,
+        association: isReused ? "reused" : "created",
+      });
 
       await postEphemeralSafe(client, {
         channel: channelId,
         user: userId,
-        text: result.associated ? "🔁 Investigation Reused" : "✅ Investigation Created",
-        blocks: buildAcquiredBlocks(result),
+        text: isReused ? "🔁 Investigation Reused" : "✅ Investigation Created",
+        blocks: buildAcquiredBlocks(investigation),
       });
     } catch (error) {
       await replyFailure(client, userId, channelId);
@@ -475,18 +513,36 @@ async function replyWithDispatchResult(
 ): Promise<void> {
   const result = await dispatcher.dispatch(trigger);
 
-  if (!result.success) {
+  if (result.kind === "FAILED" || result.kind === "REJECTED") {
+    log("Investigation", "DispatchFailed", { kind: result.kind, error: result.error });
     await replyFailure(client, userId, channelId);
     return;
   }
 
-  log("Investigation", "Created", { investigation: result.investigationId, status: result.status });
+  if (result.kind === "DUPLICATE_IN_PROGRESS") {
+    log("Investigation", "DuplicateDelivery", {});
+    await postEphemeralSafe(client, {
+      channel: channelId,
+      user: userId,
+      text: "⏳ This request is already being processed. Please wait...",
+    });
+    return;
+  }
+
+  // Successful dispatch - result has investigationId
+  const investigation = result as TriggerDispatchCreated | TriggerDispatchExistingIdempotent;
+  const isReused = investigation.kind === "EXISTING_IDEMPOTENT_RESULT";
+
+  log("Investigation", isReused ? "Reused" : "Created", {
+    investigation: investigation.investigationId,
+    status: investigation.status,
+  });
 
   await postEphemeralSafe(client, {
     channel: channelId,
     user: userId,
-    text: "✅ Investigation Created",
-    blocks: buildCreatedBlocks(result),
+    text: isReused ? "🔁 Investigation Reused" : "✅ Investigation Created",
+    blocks: buildCreatedBlocks(investigation),
   });
 }
 
@@ -494,7 +550,7 @@ async function replyWithDispatchResult(
  * Builds the friendly "Investigation Created" response blocks.
  * Never includes stack traces or internal error details.
  */
-function buildCreatedBlocks(result: TriggerDispatchResult): any[] {
+function buildCreatedBlocks(result: TriggerDispatchCreated | TriggerDispatchExistingIdempotent): any[] {
   return [
     {
       type: "section",
@@ -527,17 +583,15 @@ function buildCreatedBlocks(result: TriggerDispatchResult): any[] {
  * (mention / shortcut). For a reused investigation it confirms the linked
  * conversation instead of hinting at a fresh card/pin.
  */
-function buildAcquiredBlocks(result: TriggerDispatchResult): any[] {
-  if (!result.associated) {
+function buildAcquiredBlocks(result: TriggerDispatchCreated | TriggerDispatchExistingIdempotent): any[] {
+  const isReused = result.kind === "EXISTING_IDEMPOTENT_RESULT";
+
+  if (!isReused) {
     return buildCreatedBlocks(result);
   }
 
-  const associationLabel: Record<string, string> = {
-    thread: "This investigation is already linked to this exact thread.",
-    channel: "This investigation is already active in this channel.",
-    recent_user: "Reused from your recent investigation (within the last 30 minutes).",
-  };
-
+  // For reused investigations, we don't have the association type anymore
+  // since we only do thread-level matching. Use a generic message.
   return [
     {
       type: "section",
@@ -554,7 +608,7 @@ function buildAcquiredBlocks(result: TriggerDispatchResult): any[] {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: associationLabel[result.association ?? ""] ?? "This investigation is already active.",
+        text: "This investigation is already linked to this thread.",
       },
     },
   ];

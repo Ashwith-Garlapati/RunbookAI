@@ -16,10 +16,37 @@ import { parseSeverity } from "../domains/incident/IncidentSeverity.js";
 import { parseRole, IncidentRole } from "../domains/incident/IncidentRoles.js";
 import { IncidentAuthorizationError } from "../domains/incident/IncidentPermissions.js";
 import { IncidentVersionConflictError } from "../domains/incident/IncidentRepository.js";
+import type { ProvisioningResult } from "../domains/incident/IncidentProvisioningWorkflow.js";
+import type { ChannelClientLike } from "../slack/SlackChannelManager.js";
 import { newCorrelationId, logger } from "../observability/logger.js";
 
 export interface IncidentsApiDeps {
   coordinator: IncidentCoordinator;
+  /** Resolve the bot-authorized Slack client for the authenticated workspace. */
+  getSlackClient(teamId: string): Promise<ChannelClientLike>;
+  provisioningWorkflow: {
+    provision(params: {
+      teamId: string;
+      organizationId?: string;
+      title: string;
+      description?: string;
+      incidentType?: string;
+      affectedService?: string;
+      severity?: import("../domains/incident/IncidentSeverity.js").IncidentSeverity;
+      reporterId: string;
+      originChannelId?: string | null;
+      originMessageTs?: string | null;
+      idempotencyKey?: string;
+      correlationId: string;
+      actor: string;
+      defaultCommanderId?: string;
+      externalIdentities?:
+        | ReadonlyMap<string, string>
+        | readonly { provider: string; providerAccountId: string; externalIncidentId: string }[];
+      trigger?: import("../domains/investigation/Trigger.js").Trigger;
+      slackClient?: import("../slack/SlackChannelManager.js").ChannelClientLike;
+    }): Promise<ProvisioningResult>;
+  };
 }
 
 interface Authed {
@@ -79,25 +106,147 @@ export function createIncidentsRouter(deps: IncidentsApiDeps): Router {
   router.post("/", async (req: Request, res: Response) => {
     try {
       const a = auth(req);
-      const { title, description, affectedService, severity } = req.body ?? {};
+      const {
+        title,
+        description,
+        affectedService,
+        severity,
+        incidentType,
+        idempotencyKey: bodyIdempotencyKey,
+        externalIdentities,
+      } = req.body ?? {};
       if (!title || typeof title !== "string") {
         res.status(400).json({ error: "title is required" });
         return;
       }
+
+      const headerIdempotencyKey = req.header("Idempotency-Key");
+      if (headerIdempotencyKey && bodyIdempotencyKey !== undefined && bodyIdempotencyKey !== headerIdempotencyKey) {
+        res.status(400).json({ error: "Idempotency-Key header and body idempotencyKey must match when both are provided" });
+        return;
+      }
+      const rawIdempotencyKey = headerIdempotencyKey ?? bodyIdempotencyKey;
+      if (typeof rawIdempotencyKey !== "string") {
+        res.status(400).json({ error: "Idempotency-Key must be a string" });
+        return;
+      }
+      const idempotencyKey = rawIdempotencyKey.trim();
+      if (!idempotencyKey) {
+        res.status(400).json({ error: "Idempotency-Key header (or idempotencyKey body field) is required" });
+        return;
+      }
+      if (idempotencyKey.length > 200) {
+        res.status(400).json({ error: "Idempotency-Key must be 200 characters or fewer" });
+        return;
+      }
+
       const parsed = severity !== undefined ? parseSeverity(severity) : undefined;
       if (severity !== undefined && !parsed) {
         res.status(400).json({ error: "invalid severity (critical|major|minor)" });
         return;
       }
-      const incident = await coordinator.declare({
+
+      // The REST entry point must provision the same dedicated channel as the
+      // Slack entry point. Resolve a workspace-scoped bot client rather than
+      // silently creating an Incident without its channel.
+      let slackClient: ChannelClientLike;
+      try {
+        slackClient = await deps.getSlackClient(a.teamId);
+      } catch (error) {
+        logger.warn("IncidentsApi", "SlackClientUnavailable", {
+          teamId: a.teamId,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+        res.status(503).json({
+          status: "RETRYABLE",
+          error: "Slack workspace is not currently available; retry with the same Idempotency-Key",
+          retryable: true,
+        });
+        return;
+      }
+
+      let normalizedExternalIdentities:
+        | ReadonlyMap<string, string>
+        | readonly { provider: string; providerAccountId: string; externalIncidentId: string }[]
+        | undefined;
+      if (externalIdentities !== undefined) {
+        if (Array.isArray(externalIdentities)) {
+          const valid = externalIdentities.every(
+            (identity) =>
+              identity &&
+              typeof identity.provider === "string" &&
+              typeof identity.providerAccountId === "string" &&
+              typeof identity.externalIncidentId === "string",
+          );
+          if (!valid) {
+            res.status(400).json({
+              error: "externalIdentities entries require provider, providerAccountId, and externalIncidentId",
+            });
+            return;
+          }
+          normalizedExternalIdentities = externalIdentities;
+        } else if (typeof externalIdentities === "object" && externalIdentities !== null) {
+          const entries = Object.entries(externalIdentities);
+          if (!entries.every(([, externalIncidentId]) => typeof externalIncidentId === "string")) {
+            res.status(400).json({ error: "externalIdentities object values must be strings" });
+            return;
+          }
+          normalizedExternalIdentities = new Map(entries as Array<[string, string]>);
+        } else {
+          res.status(400).json({ error: "externalIdentities must be an object or an array" });
+          return;
+        }
+      }
+
+      // Use the unified provisioning workflow (same as Slack /inc)
+      const result = await deps.provisioningWorkflow.provision({
         teamId: a.teamId,
         title,
         description,
+        incidentType,
         affectedService,
         ...(parsed ? { severity: parsed } : {}),
         reporterId: a.actor,
         correlationId: a.correlationId,
+        actor: a.actor,
+        idempotencyKey,
+        ...(normalizedExternalIdentities ? { externalIdentities: normalizedExternalIdentities } : {}),
+        slackClient,
       });
+
+      if (result.status !== "COMPLETED") {
+        const body = {
+          status: result.status,
+          error: result.error ?? "provisioning failed",
+          ...(result.incidentId ? { incidentId: result.incidentId } : {}),
+          ...(result.channelId ? { channelId: result.channelId } : {}),
+          ...(result.investigationId ? { investigationId: result.investigationId } : {}),
+          ...(result.failedStage ? { failedStage: result.failedStage } : {}),
+        };
+
+        if (result.status === "IN_PROGRESS" || result.status === "RETRYABLE") {
+          const retryAfterMs = result.retryAfterMs ?? 1000;
+          res.setHeader("Retry-After", String(Math.max(1, Math.ceil(retryAfterMs / 1000))));
+          // 409: another worker owns this idempotency key right now.
+          // 503: a previous attempt failed retryably; the same key may resume.
+          res.status(result.status === "IN_PROGRESS" ? 409 : 503).json({ ...body, retryable: true });
+          return;
+        }
+        if (result.status === "CONFLICT") {
+          res.status(409).json(body);
+          return;
+        }
+        res.status(500).json(body);
+        return;
+      }
+
+      if (!result.incidentId) {
+        res.status(500).json({ status: "FAILED", error: "provisioning completed without an incident" });
+        return;
+      }
+
+      // Fetch the created incident for the response
+      const incident = await coordinator.get(result.incidentId, a.teamId);
       res.status(201).json(serialize(incident));
     } catch (error) {
       fail(res, error);

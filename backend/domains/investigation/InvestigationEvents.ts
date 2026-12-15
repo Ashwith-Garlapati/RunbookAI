@@ -73,66 +73,89 @@ export interface ConversationAssociatedPayload {
   readonly userId: string;
 }
 
+export interface MetadataUpdatedPayload {
+  readonly key: string;
+  readonly value: unknown;
+}
+
 // --- Event Interfaces ---
 
 export interface InvestigationCreatedEvent extends IDomainEvent {
   readonly eventType: "InvestigationCreated";
   readonly payload: InvestigationCreatedPayload;
+  readonly version: number;
 }
 
 export interface InvestigationStartedEvent extends IDomainEvent {
   readonly eventType: "InvestigationStarted";
   readonly payload: InvestigationStartedPayload;
+  readonly version: number;
 }
 
 export interface StatusChangedEvent extends IDomainEvent {
   readonly eventType: "StatusChanged";
   readonly payload: StatusChangedPayload;
+  readonly version: number;
 }
 
 export interface EvidenceAddedEvent extends IDomainEvent {
   readonly eventType: "EvidenceAdded";
   readonly payload: EvidenceAddedPayload;
+  readonly version: number;
 }
 
 export interface FindingAddedEvent extends IDomainEvent {
   readonly eventType: "FindingAdded";
   readonly payload: FindingAddedPayload;
+  readonly version: number;
 }
 
 export interface RunbookAttachedEvent extends IDomainEvent {
   readonly eventType: "RunbookAttached";
   readonly payload: RunbookAttachedPayload;
+  readonly version: number;
 }
 
 export interface ReportGeneratedEvent extends IDomainEvent {
   readonly eventType: "ReportGenerated";
   readonly payload: ReportGeneratedPayload;
+  readonly version: number;
 }
 
 export interface InvestigationCompletedEvent extends IDomainEvent {
   readonly eventType: "InvestigationCompleted";
   readonly payload: Record<string, never>;
+  readonly version: number;
 }
 
 export interface InvestigationResolvedEvent extends IDomainEvent {
   readonly eventType: "InvestigationResolved";
   readonly payload: InvestigationResolvedPayload;
+  readonly version: number;
 }
 
 export interface InvestigationReopenedEvent extends IDomainEvent {
   readonly eventType: "InvestigationReopened";
   readonly payload: InvestigationReopenedPayload;
+  readonly version: number;
 }
 
 export interface InvestigationArchivedEvent extends IDomainEvent {
   readonly eventType: "InvestigationArchived";
   readonly payload: Record<string, never>;
+  readonly version: number;
 }
 
 export interface ConversationAssociatedEvent extends IDomainEvent {
   readonly eventType: "ConversationAssociated";
   readonly payload: ConversationAssociatedPayload;
+  readonly version: number;
+}
+
+export interface MetadataUpdatedEvent extends IDomainEvent {
+  readonly eventType: "MetadataUpdated";
+  readonly payload: MetadataUpdatedPayload;
+  readonly version: number;
 }
 
 // --- Discriminated Union ---
@@ -149,4 +172,5 @@ export type InvestigationDomainEvent =
   | InvestigationReopenedEvent
   | InvestigationCompletedEvent
   | InvestigationArchivedEvent
-  | ConversationAssociatedEvent;
+  | ConversationAssociatedEvent
+  | MetadataUpdatedEvent;

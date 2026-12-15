@@ -5,11 +5,13 @@
 import { randomUUID } from "node:crypto";
 
 import { IncidentModel } from "../models/Incident.model.js";
+import { ExternalIncidentIdentityModel } from "../models/ExternalIncidentIdentity.model.js";
 import { SlackProcessedEventModel } from "../models/IncidentOps.model.js";
 import { Incident } from "../domains/incident/Incident.js";
 import type {
   IIncidentRepository,
   IIdempotencyStore,
+  ExternalIdentityLinkResult,
 } from "../domains/incident/IncidentRepository.js";
 import { IncidentVersionConflictError } from "../domains/incident/IncidentRepository.js";
 import type {
@@ -28,7 +30,8 @@ const OPEN_STATUSES = [
   IncidentStatus.Monitoring,
 ];
 
-function toDocument(incident: Incident): Record<string, unknown> {  const props = incident.toProps();
+function toDocument(incident: Incident): Record<string, unknown> {
+  const props = incident.toProps();
   return {
     _id: props.id,
     teamId: props.teamId,
@@ -64,6 +67,8 @@ function toDocument(incident: Incident): Record<string, unknown> {  const props 
     nextUpdateAt: props.nextUpdateAt,
     nextUpdateFor: props.nextUpdateFor,
     investigationId: props.investigationId,
+    externalIdentities: props.externalIdentities,
+    idempotencyKey: props.idempotencyKey ?? null,
     createdAt: props.createdAt,
     updatedAt: props.updatedAt,
     version: props.version,
@@ -147,9 +152,13 @@ function toDomain(doc: Record<string, unknown>): Incident {
     nextUpdateAt: doc.nextUpdateAt ? d(doc.nextUpdateAt) : null,
     nextUpdateFor: (doc.nextUpdateFor as string | null) ?? null,
     investigationId: (doc.investigationId as string | null) ?? null,
+    externalIdentities: Array.isArray(doc.externalIdentities) ? doc.externalIdentities : [],
     createdAt: d(doc.createdAt),
     updatedAt: d(doc.updatedAt),
     version: typeof doc.version === "number" ? doc.version : 1,
+    ...(typeof doc.idempotencyKey === "string" && doc.idempotencyKey
+      ? { idempotencyKey: doc.idempotencyKey }
+      : {}),
   });
 }
 
@@ -170,7 +179,7 @@ export class MongoIncidentRepository implements IIncidentRepository {
         $or: [{ version: expected }, { version: { $exists: false } }],
       },
       { $set: { ...toDocument(incident), version: expected + 1 } },
-      { new: true },
+      { returnDocument: "after" },
     ).lean();
     if (!updated) {
       const current = await IncidentModel.findById(incident.id).select("version").lean();
@@ -215,10 +224,140 @@ export class MongoIncidentRepository implements IIncidentRepository {
   async linkIdempotencyKey(incidentId: IncidentId, key: IdempotencyKey): Promise<void> {
     await IncidentModel.findByIdAndUpdate(incidentId, { $set: { idempotencyKey: key } });
   }
+
+  /**
+   * Links an external identity to an incident with database-level uniqueness enforcement.
+   * Uses upsert with unique index to ensure atomicity and prevent race conditions.
+   */
+  async linkExternalIdentity(params: {
+    teamId: TeamId;
+    provider: string;
+    providerAccountId: string;
+    externalIncidentId: string;
+    internalIncidentId: IncidentId;
+    metadata?: Record<string, unknown>;
+  }): Promise<ExternalIdentityLinkResult> {
+    const { teamId, provider, providerAccountId, externalIncidentId, internalIncidentId, metadata = {} } = params;
+    const now = new Date();
+    const identityFilter = { teamId, provider, providerAccountId, externalIncidentId };
+
+    try {
+      // Insert-first makes the result meaningful: the creator gets `linked`,
+      // while concurrent/replayed callers discover the existing owner below.
+      // The compound unique index is the atomic arbiter across app instances.
+      await ExternalIncidentIdentityModel.create({
+        _id: randomUUID(),
+        ...identityFilter,
+        internalIncidentId,
+        linkedAt: now,
+        updatedAt: now,
+        metadata,
+      });
+      return { kind: "linked", incidentId: internalIncidentId };
+    } catch (error: unknown) {
+      // Handle MongoDB duplicate key error (E11000) - another writer won the race
+      const duplicate =
+        error instanceof Error &&
+        (((error as Error & { code?: number }).code === 11000) || /E11000|duplicate key/i.test(error.message));
+      if (duplicate) {
+        const existing = await ExternalIncidentIdentityModel.findOne(identityFilter).lean();
+        if (!existing) {
+          // A duplicate `_id` without a matching compound identity is not an
+          // idempotent collision; preserve the error rather than misclassify.
+          throw new Error("External identity duplicate-key collision could not be reconciled");
+        }
+        if (existing.internalIncidentId === internalIncidentId) {
+          return { kind: "already_linked", incidentId: internalIncidentId };
+        }
+        return {
+          kind: "conflict",
+          incidentId: internalIncidentId,
+          existingInternalIncidentId: existing.internalIncidentId,
+        };
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Unlinks an external identity from an incident.
+   * Only succeeds if the external identity is currently linked to the specified incident.
+   */
+  async unlinkExternalIdentity(params: {
+    teamId: TeamId;
+    provider: string;
+    providerAccountId: string;
+    externalIncidentId: string;
+    internalIncidentId: IncidentId;
+  }): Promise<boolean> {
+    const { teamId, provider, providerAccountId, externalIncidentId, internalIncidentId } = params;
+
+    const result = await ExternalIncidentIdentityModel.deleteOne({
+      teamId,
+      provider,
+      providerAccountId,
+      externalIncidentId,
+      internalIncidentId,
+    });
+
+    return result.deletedCount === 1;
+  }
+
+  /**
+   * Finds the incident ID linked to an external identity.
+   */
+  async findIncidentByExternalIdentity(params: {
+    teamId: TeamId;
+    provider: string;
+    providerAccountId: string;
+    externalIncidentId: string;
+  }): Promise<IncidentId | null> {
+    const { teamId, provider, providerAccountId, externalIncidentId } = params;
+
+    const doc = await ExternalIncidentIdentityModel.findOne({
+      teamId,
+      provider,
+      providerAccountId,
+      externalIncidentId,
+    }).lean();
+
+    return doc?.internalIncidentId ?? null;
+  }
+
+  /**
+   * Lists all external identities for an incident.
+   */
+  async listExternalIdentities(teamId: TeamId, incidentId: IncidentId): Promise<Array<{
+    provider: string;
+    providerAccountId: string;
+    externalIncidentId: string;
+    linkedAt: Date;
+    metadata: Record<string, unknown>;
+  }>> {
+    const docs = await ExternalIncidentIdentityModel.find({
+      teamId,
+      internalIncidentId: incidentId,
+    })
+      .sort({ linkedAt: -1 })
+      .lean();
+
+    return docs.map((d) => ({
+      provider: d.provider,
+      providerAccountId: d.providerAccountId,
+      externalIncidentId: d.externalIncidentId,
+      linkedAt: d.linkedAt,
+      metadata: d.metadata ?? {},
+    }));
+  }
 }
 
 export class MongoIdempotencyStore implements IIdempotencyStore {
-  async claim(teamId: TeamId, key: IdempotencyKey, ttlSeconds?: number): Promise<boolean> {
+  async claim(
+    teamId: TeamId,
+    key: IdempotencyKey,
+    ttlSeconds?: number,
+    options?: { staleAfterMs?: number },
+  ): Promise<boolean> {
     void ttlSeconds;
     try {
       await SlackProcessedEventModel.create({
@@ -230,8 +369,21 @@ export class MongoIdempotencyStore implements IIdempotencyStore {
       });
       return true;
     } catch (error: unknown) {
-      if (error instanceof Error && /duplicate key/i.test(error.message)) return false;
-      throw error;
+      if (!(error instanceof Error) || !/duplicate key/i.test(error.message)) throw error;
+
+      // The key is already claimed. If the caller allows stale takeover and
+      // the existing claim is older than the threshold, atomically re-stamp
+      // it so a crashed owner cannot block retries for the full TTL window.
+      if (options?.staleAfterMs !== undefined) {
+        const cutoff = new Date(Date.now() - options.staleAfterMs);
+        const takenOver = await SlackProcessedEventModel.findOneAndUpdate(
+          { teamId, eventId: key, createdAt: { $lt: cutoff } },
+          { $set: { createdAt: new Date() } },
+          { returnDocument: "after" },
+        );
+        return takenOver !== null;
+      }
+      return false;
     }
   }
 

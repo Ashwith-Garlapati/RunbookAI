@@ -43,6 +43,17 @@ export type ParticipantSource =
   | "role_assigned"
   | "interacted";
 
+/**
+ * External identity mapping for cross-system incident correlation.
+ * Maps (provider, providerAccountId, externalIncidentId) -> internal incident
+ */
+export interface ExternalIdentity {
+  readonly provider: string;
+  readonly providerAccountId: string;
+  readonly externalIncidentId: string;
+  readonly linkedAt: Date;
+}
+
 export interface RoleAssignment {
   readonly id: string;
   readonly role: IncidentRole;
@@ -197,10 +208,18 @@ export interface IncidentProps {
   nextUpdateAt: Date | null;
   nextUpdateFor: SlackUserId | null;
   investigationId: string | null;
+  /** External identity mappings for correlation (provider + providerAccountId + externalIncidentId). */
+  externalIdentities: ExternalIdentity[];
   readonly createdAt: Date;
   updatedAt: Date;
   /** Optimistic-concurrency revision. Starts at 1; every persisted mutation advances it. */
   version: number;
+  /**
+   * Declare idempotency key. Persisted atomically with the incident so a crash
+   * between creation and a separate "link key" write cannot produce a
+   * duplicate incident on retry.
+   */
+  readonly idempotencyKey?: string;
 }
 
 export interface DeclareIncidentParams {
@@ -227,6 +246,7 @@ export class Incident {
   readonly organizationId: string | undefined;
   readonly reporterId: SlackUserId;
   readonly createdAt: Date;
+  readonly idempotencyKey: string | undefined;
 
   title: string;
   description: string;
@@ -258,6 +278,8 @@ export class Incident {
   nextUpdateAt: Date | null;
   nextUpdateFor: SlackUserId | null;
   investigationId: string | null;
+  /** External identity mappings for correlation (provider + providerAccountId + externalIncidentId). */
+  externalIdentities: ExternalIdentity[];
   updatedAt: Date;
   version: number;
 
@@ -267,6 +289,7 @@ export class Incident {
     this.organizationId = props.organizationId;
     this.reporterId = props.reporterId;
     this.createdAt = props.createdAt;
+    this.idempotencyKey = props.idempotencyKey;
     this.title = props.title;
     this.description = props.description;
     this.incidentType = props.incidentType;
@@ -297,6 +320,7 @@ export class Incident {
     this.nextUpdateAt = props.nextUpdateAt;
     this.nextUpdateFor = props.nextUpdateFor;
     this.investigationId = props.investigationId;
+    this.externalIdentities = [...(props.externalIdentities ?? [])];
     this.updatedAt = props.updatedAt;
     this.version = props.version;
   }
@@ -340,9 +364,11 @@ export class Incident {
       nextUpdateAt: null,
       nextUpdateFor: null,
       investigationId: null,
+      externalIdentities: [],
       createdAt: now,
       updatedAt: now,
       version: 1,
+      ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
     });
     incident.addTimeline(IncidentTimelineType.Declared, params.reporterId, `Incident declared: ${title}`, {
       severity: incident.severity,
@@ -394,9 +420,11 @@ export class Incident {
       nextUpdateAt: this.nextUpdateAt,
       nextUpdateFor: this.nextUpdateFor,
       investigationId: this.investigationId,
+      externalIdentities: [...this.externalIdentities],
       createdAt: this.createdAt,
       updatedAt: this.updatedAt,
       version: this.version,
+      ...(this.idempotencyKey ? { idempotencyKey: this.idempotencyKey } : {}),
     };
   }
 
@@ -419,8 +447,154 @@ export class Incident {
     this.addActivity(actor, "channel_attached", `Channel #${channelName} attached`, { channelId });
   }
 
+  /**
+   * Sets the primary investigation ID for this incident.
+   * Called when the investigation is created during provisioning.
+   */
+  setInvestigationId(actor: SlackUserId, investigationId: string | null): void {
+    if (this.investigationId === investigationId) return;
+    if (this.investigationId !== null) {
+      throw new Error(
+        `Incident ${this.id} already has primary investigation ${this.investigationId}; the primary link is immutable`,
+      );
+    }
+    if (investigationId === null) return;
+    const previous = this.investigationId;
+    this.investigationId = investigationId;
+    this.touch();
+    // Add timeline entry for audit and visibility
+    this.addTimeline(
+      IncidentTimelineType.InvestigationLinked,
+      actor,
+      `Investigation ${previous ?? "none"} → ${investigationId ?? "none"}`,
+      { previousInvestigationId: previous, newInvestigationId: investigationId }
+    );
+    this.addActivity(actor, "investigation_linked", `Investigation ${previous ?? "none"} → ${investigationId ?? "none"}`, {
+      previousInvestigationId: previous,
+      newInvestigationId: investigationId,
+    });
+    this.emit("incident.investigation_linked", actor, {
+      previousInvestigationId: previous,
+      newInvestigationId: investigationId,
+    });
+  }
+
   setControlMessage(ts: MessageTs): void {
     this.controlMessageTs = ts;
+    this.touch();
+  }
+
+  // ---------- external identity mapping ----------
+
+  /**
+   * Links an external incident identity to this incident for correlation.
+   * This method updates the aggregate's local state and emits events.
+   * Database-level uniqueness is enforced by the repository; call that first.
+   */
+  linkExternalIdentity(
+    actor: SlackUserId,
+    provider: string,
+    providerAccountId: string,
+    externalIncidentId: string,
+  ): void {
+    const exists = this.externalIdentities.some(
+      (e) =>
+        e.provider === provider &&
+        e.providerAccountId === providerAccountId &&
+        e.externalIncidentId === externalIncidentId,
+    );
+    if (exists) return;
+
+    const identity: ExternalIdentity = {
+      provider,
+      providerAccountId,
+      externalIncidentId,
+      linkedAt: new Date(),
+    };
+    this.externalIdentities.push(identity);
+    this.touch();
+    this.addTimeline(
+      IncidentTimelineType.ExternalIdentityLinked,
+      actor,
+      `Linked external identity: ${provider}:${providerAccountId}:${externalIncidentId}`,
+      { provider, providerAccountId, externalIncidentId },
+    );
+    this.addActivity(actor, "external_identity_linked", `Linked ${provider} incident ${externalIncidentId}`, {
+      provider,
+      providerAccountId,
+      externalIncidentId,
+    });
+    this.emit("incident.external_identity_linked", actor, { provider, providerAccountId, externalIncidentId });
+  }
+
+  /**
+   * Removes an external identity mapping from this incident.
+   * Emits an incident.external_identity_unlinked event.
+   */
+  unlinkExternalIdentity(
+    actor: SlackUserId,
+    provider: string,
+    providerAccountId: string,
+    externalIncidentId: string,
+  ): void {
+    const index = this.externalIdentities.findIndex(
+      (e) =>
+        e.provider === provider &&
+        e.providerAccountId === providerAccountId &&
+        e.externalIncidentId === externalIncidentId,
+    );
+    if (index === -1) return;
+
+    this.externalIdentities.splice(index, 1);
+    this.touch();
+    this.addTimeline(
+      IncidentTimelineType.ExternalIdentityUnlinked,
+      actor,
+      `Unlinked external identity: ${provider}:${providerAccountId}:${externalIncidentId}`,
+      { provider, providerAccountId, externalIncidentId },
+    );
+    this.addActivity(actor, "external_identity_unlinked", `Unlinked ${provider} incident ${externalIncidentId}`, {
+      provider,
+      providerAccountId,
+      externalIncidentId,
+    });
+    this.emit("incident.external_identity_unlinked", actor, { provider, providerAccountId, externalIncidentId });
+  }
+
+  /**
+   * Finds the external incident ID for a given provider and provider account.
+   * Returns null if not found.
+   */
+  getExternalIncidentId(provider: string, providerAccountId: string): string | null {
+    const identity = this.externalIdentities.find(
+      (e) => e.provider === provider && e.providerAccountId === providerAccountId,
+    );
+    return identity?.externalIncidentId ?? null;
+  }
+
+  /**
+   * Checks if an external identity is already linked to this incident.
+   */
+  hasExternalIdentity(provider: string, providerAccountId: string, externalIncidentId: string): boolean {
+    return this.externalIdentities.some(
+      (e) =>
+        e.provider === provider &&
+        e.providerAccountId === providerAccountId &&
+        e.externalIncidentId === externalIncidentId,
+    );
+  }
+
+  /**
+   * Updates the local external identities array to match the persisted state.
+   * Called after repository operations to ensure consistency.
+   */
+  syncExternalIdentities(identities: Array<{
+    provider: string;
+    providerAccountId: string;
+    externalIncidentId: string;
+    linkedAt: Date;
+  }>): void {
+    this.externalIdentities = identities.map((i) => ({ ...i, linkedAt: i.linkedAt instanceof Date ? i.linkedAt : new Date(i.linkedAt) }));
     this.touch();
   }
 

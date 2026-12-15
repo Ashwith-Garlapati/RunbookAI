@@ -260,6 +260,33 @@ describe("Slack Handlers - Trigger Layer Integration", () => {
       expect(client.chat.postMessage).toHaveBeenCalled();
     });
 
+    it("passes the full Slack Events API envelope to dispatch so event_id is retained", async () => {
+      const bolt = createMockBolt();
+      registerSlackHandlers(bolt as any, makeDeps());
+      const handler = bolt.handlers["event:app_mention"];
+      const dispatchSpy = vi.spyOn(dispatcher, "dispatch");
+      const event = {
+        type: "app_mention",
+        user: "U12345",
+        text: "<@U_BOT_ID> investigate checkout API failures",
+        ts: "1234567890.123456",
+        channel: "C12345",
+      };
+      const body = {
+        type: "event_callback",
+        team_id: "T12345",
+        event_id: "Ev-handler-regression-1",
+        event,
+      };
+
+      await handler({ event, body, client });
+
+      expect(dispatchSpy).toHaveBeenCalledTimes(1);
+      expect(dispatchSpy.mock.calls[0][0].metadata.slackEventId).toBe("Ev-handler-regression-1");
+      expect(dispatchSpy.mock.calls[0][0].metadata.slackTeamId).toBe("T12345");
+      dispatchSpy.mockRestore();
+    });
+
     it("ignores bot messages", async () => {
       const bolt = createMockBolt();
       registerSlackHandlers(bolt as any, makeDeps());

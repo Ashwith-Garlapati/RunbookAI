@@ -24,14 +24,21 @@ import type { InvestigationService } from "../domains/investigation/Investigatio
 import { InvestigationStatus } from "../domains/investigation/InvestigationStatus.js";
 import { SlackIncidentCardService } from "../services/SlackIncidentCardService.js";
 import type { SlackClientProvider } from "../slack/slackClientProvider.js";
+import { BoundedSet } from "../infrastructure/BoundedSet.js";
 
 export class SlackCardHandler implements IEventHandler {
+  private readonly _handledEventIds = new BoundedSet(10_000);
+
   constructor(
     private readonly _clients: SlackClientProvider,
     private readonly _investigationService: InvestigationService,
   ) {}
 
   async handle(event: IDomainEvent): Promise<void> {
+    if (this._handledEventIds.has(event.eventId)) {
+      return;
+    }
+
     if (event.eventType === "InvestigationResolved") {
       await this.withCard(event.investigationId, async (cardService, investigation, channelId, cardTs) => {
         await cardService.updateInvestigationCard({
@@ -42,6 +49,7 @@ export class SlackCardHandler implements IEventHandler {
           status: InvestigationStatus.Resolved,
         });
       });
+      this._handledEventIds.add(event.eventId);
       return;
     }
 
@@ -49,6 +57,7 @@ export class SlackCardHandler implements IEventHandler {
       await this.withCard(event.investigationId, async (cardService, _, channelId, cardTs) =>
         cardService.unpinInvestigationCard(channelId, cardTs),
       );
+      this._handledEventIds.add(event.eventId);
     }
   }
 

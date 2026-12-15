@@ -237,6 +237,29 @@ describe("InvestigationContext", () => {
     expect(second.evidenceSummary.totalCount).toBe(1);
   });
 
+  it("resolves the investigation from the linked incident record when omitted", async () => {
+    const incident = buildIncident();
+    const linked = Incident.reconstitute({ ...incident.toProps(), investigationId: "inv-linked" });
+    const seen: string[] = [];
+    const repo: IEvidenceRepository = {
+      create: async () => {},
+      update: async () => true,
+      findById: async () => null,
+      findByInvestigationId: async (id) => {
+        seen.push(id);
+        return [];
+      },
+    };
+    const coordinator = { get: async () => linked } as never;
+    const builder = new InvestigationContextBuilder(coordinator, repo);
+    const ctx = await builder.buildForIncident({ teamId: "T1", incidentId: linked.id });
+    // Authoritative incident record wins: evidence is read for inv-linked,
+    // never for the incident id, and the context carries the linked id.
+    expect(seen).toEqual(["inv-linked"]);
+    expect(ctx.investigationId).toBe("inv-linked");
+    expect(ctx.incidentId).toBe(linked.id);
+  });
+
   it("handles repeated context construction deterministically", () => {
     const incident = buildIncident();
     const builder = new InvestigationContextBuilder(fakeCoordinator(incident), repoWith([]));

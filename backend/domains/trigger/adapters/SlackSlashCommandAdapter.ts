@@ -76,6 +76,8 @@ export class SlackSlashCommandAdapter implements ITriggerAdapter {
         slackChannelId: event.channel_id,
         slackChannelName: event.channel_name,
         slackTeamId: event.team_id,
+        // Include trigger_id for idempotency
+        slackTriggerId: event.trigger_id,
       },
     });
   }
