@@ -39,7 +39,7 @@ class InMemoryWorkspaceRepository implements IWorkspaceRepository {
     this.memberships.set(`${workspace.id}:${params.createdByUserId}`, {
       workspace,
       role: WorkspaceRole.Owner,
-      status: WorkspaceMembershipStatus.Active,
+      membershipStatus: WorkspaceMembershipStatus.Active,
       joinedAt: now,
     });
     return workspace;
@@ -106,7 +106,7 @@ function makeMember(
   return {
     workspace,
     role,
-    status,
+    membershipStatus: status,
     joinedAt: new Date(),
   };
 }
