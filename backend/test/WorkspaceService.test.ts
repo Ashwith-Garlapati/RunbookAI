@@ -50,11 +50,9 @@ class InMemoryWorkspaceRepository implements IWorkspaceRepository {
   }
 
   async listForUser(userId: string): Promise<WorkspaceForUser[]> {
-    return [...this.memberships.values()].filter((entry) =>
-      [...this.memberships.entries()].some(
-        ([key, value]) => key.endsWith(`:${userId}`) && value === entry,
-      ),
-    );
+    return [...this.memberships.entries()]
+      .filter(([key]) => key.endsWith(`:${userId}`))
+      .map(([, entry]) => entry);
   }
 
   async isSlugAvailable(slug: string, excludingWorkspaceId?: string): Promise<boolean> {
