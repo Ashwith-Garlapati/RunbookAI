@@ -161,6 +161,9 @@ export class WorkspaceService {
   private normalizeOrganizationDetails(
     details: WorkspaceOrganizationDetails,
   ): WorkspaceOrganizationDetails {
+    if (!details || typeof details !== "object" || Array.isArray(details)) {
+      throw new WorkspaceValidationError("Organization details must be an object");
+    }
     const normalized: WorkspaceOrganizationDetails = {};
     if (details.website !== undefined) {
       if (typeof details.website !== "string") throw new WorkspaceValidationError("Website must be a string");
@@ -186,6 +189,9 @@ export class WorkspaceService {
   private normalizeOrganizationDetailsPatch(
     details: WorkspaceOrganizationDetailsPatch,
   ): WorkspaceOrganizationDetailsPatch {
+    if (!details || typeof details !== "object" || Array.isArray(details)) {
+      throw new WorkspaceValidationError("Organization details must be an object");
+    }
     const normalized: WorkspaceOrganizationDetailsPatch = {};
     if (details.website !== undefined) {
       if (details.website !== null && typeof details.website !== "string") {
