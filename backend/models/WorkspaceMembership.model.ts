@@ -14,6 +14,8 @@ export interface IWorkspaceMembership extends Document {
   status: WorkspaceMembershipStatus;
   joinedAt: Date;
   invitedByUserId?: string;
+  /** Incremented during authorized workspace mutations to serialize against membership revocation. */
+  authorizationVersion: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -36,6 +38,7 @@ const WorkspaceMembershipSchema = new Schema<IWorkspaceMembership>(
     },
     joinedAt: { type: Date, default: Date.now, required: true },
     invitedByUserId: { type: String, trim: true },
+    authorizationVersion: { type: Number, default: 0, min: 0, required: true },
   },
   {
     timestamps: true,
