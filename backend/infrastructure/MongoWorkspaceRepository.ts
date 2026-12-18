@@ -188,12 +188,19 @@ export class MongoWorkspaceRepository implements IWorkspaceRepository {
 
         if (!workspace) return null;
 
-        const membership = await WorkspaceMembershipModel.findOne({
-          workspaceId: params.workspaceId,
-          userId: params.actorUserId,
-          status: WorkspaceMembershipStatus.Active,
-          role: { $in: [...params.allowedRoles] },
-        }).session(session).lean().exec();
+        // Write the membership authorization version inside the transaction.
+        // A concurrent membership removal/demotion must now contend on the same
+        // document, preventing a stale authorization read from authorizing a write.
+        const membership = await WorkspaceMembershipModel.findOneAndUpdate(
+          {
+            workspaceId: params.workspaceId,
+            userId: params.actorUserId,
+            status: WorkspaceMembershipStatus.Active,
+            role: { $in: [...params.allowedRoles] },
+          },
+          { $inc: { authorizationVersion: 1 } },
+          { new: true, session },
+        ).exec();
 
         if (!membership) throw new WorkspaceAccessDeniedError();
 
