@@ -63,7 +63,7 @@ class InMemoryWorkspaceRepository implements IWorkspaceRepository {
 
   async updateForMember(params: UpdateWorkspaceForMemberParams): Promise<WorkspaceRecord | null> {
     const membership = this.memberships.get(`${params.workspaceId}:${params.actorUserId}`);
-    if (!membership || membership.status !== WorkspaceMembershipStatus.Active) {
+    if (!membership || membership.membershipStatus !== WorkspaceMembershipStatus.Active) {
       throw new WorkspaceAccessDeniedError();
     }
     if (!params.allowedRoles.includes(membership.role)) throw new WorkspaceAccessDeniedError();
