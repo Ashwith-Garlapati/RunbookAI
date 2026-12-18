@@ -4,7 +4,6 @@ import {
   WorkspaceStatus,
 } from "./WorkspaceRoles.js";
 import {
-  WorkspaceAccessDeniedError,
   WorkspaceNotFoundError,
   WorkspaceSlugConflictError,
   WorkspaceValidationError,
@@ -168,16 +167,19 @@ export class WorkspaceService {
   ): WorkspaceOrganizationDetails {
     const normalized: WorkspaceOrganizationDetails = {};
     if (details.website !== undefined) {
+      if (typeof details.website !== "string") throw new WorkspaceValidationError("Website must be a string");
       const website = details.website.trim();
       if (website.length > 2048) throw new WorkspaceValidationError("Website must be 2048 characters or fewer");
       if (website) normalized.website = website;
     }
     if (details.industry !== undefined) {
+      if (typeof details.industry !== "string") throw new WorkspaceValidationError("Industry must be a string");
       const industry = details.industry.trim();
       if (industry.length > 120) throw new WorkspaceValidationError("Industry must be 120 characters or fewer");
       if (industry) normalized.industry = industry;
     }
     if (details.companySize !== undefined) {
+      if (typeof details.companySize !== "string") throw new WorkspaceValidationError("Company size must be a string");
       const companySize = details.companySize.trim();
       if (companySize.length > 80) throw new WorkspaceValidationError("Company size must be 80 characters or fewer");
       if (companySize) normalized.companySize = companySize;
@@ -190,6 +192,9 @@ export class WorkspaceService {
   ): WorkspaceOrganizationDetailsPatch {
     const normalized: WorkspaceOrganizationDetailsPatch = {};
     if (details.website !== undefined) {
+      if (details.website !== null && typeof details.website !== "string") {
+        throw new WorkspaceValidationError("Website must be a string or null");
+      }
       const website = details.website === null ? null : details.website.trim();
       if (website !== null && website.length > 2048) {
         throw new WorkspaceValidationError("Website must be 2048 characters or fewer");
@@ -197,6 +202,9 @@ export class WorkspaceService {
       normalized.website = website;
     }
     if (details.industry !== undefined) {
+      if (details.industry !== null && typeof details.industry !== "string") {
+        throw new WorkspaceValidationError("Industry must be a string or null");
+      }
       const industry = details.industry === null ? null : details.industry.trim();
       if (industry !== null && industry.length > 120) {
         throw new WorkspaceValidationError("Industry must be 120 characters or fewer");
@@ -204,6 +212,9 @@ export class WorkspaceService {
       normalized.industry = industry;
     }
     if (details.companySize !== undefined) {
+      if (details.companySize !== null && typeof details.companySize !== "string") {
+        throw new WorkspaceValidationError("Company size must be a string or null");
+      }
       const companySize = details.companySize === null ? null : details.companySize.trim();
       if (companySize !== null && companySize.length > 80) {
         throw new WorkspaceValidationError("Company size must be 80 characters or fewer");
