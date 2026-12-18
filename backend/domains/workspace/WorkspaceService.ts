@@ -67,7 +67,7 @@ export class WorkspaceService {
     if (!result || result.workspace.status !== WorkspaceStatus.Active) {
       throw new WorkspaceNotFoundError();
     }
-    if (result.status === WorkspaceMembershipStatus.Suspended || result.status === WorkspaceMembershipStatus.Removed) {
+    if (result.membershipStatus === WorkspaceMembershipStatus.Suspended || result.membershipStatus === WorkspaceMembershipStatus.Removed) {
       throw new WorkspaceNotFoundError();
     }
     return result;
@@ -79,7 +79,7 @@ export class WorkspaceService {
     return workspaces.filter(
       (entry) =>
         entry.workspace.status === WorkspaceStatus.Active &&
-        entry.status === WorkspaceMembershipStatus.Active,
+        entry.membershipStatus === WorkspaceMembershipStatus.Active,
     );
   }
 
@@ -113,10 +113,6 @@ export class WorkspaceService {
       patch.slug !== undefined
         ? [WorkspaceRole.Owner]
         : [WorkspaceRole.Owner, WorkspaceRole.Admin];
-
-    if (patch.slug !== undefined && !(await this.repository.isSlugAvailable(patch.slug, workspaceId))) {
-      throw new WorkspaceSlugConflictError();
-    }
 
     const updated = await this.repository.updateForMember({
       workspaceId,
