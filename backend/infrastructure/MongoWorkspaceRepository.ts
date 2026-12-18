@@ -40,7 +40,7 @@ function toWorkspaceForUser(
   return {
     workspace: toWorkspaceRecord(workspace),
     role: membership.role,
-    status: membership.status,
+    membershipStatus: membership.status,
     joinedAt: membership.joinedAt,
   };
 }
