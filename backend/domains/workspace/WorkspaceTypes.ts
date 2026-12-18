@@ -39,6 +39,7 @@ export interface WorkspaceMembershipRecord {
 export interface WorkspaceForUser {
   workspace: WorkspaceRecord;
   role: WorkspaceRole;
+  status: WorkspaceMembershipStatus;
   joinedAt: Date;
 }
 
