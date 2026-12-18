@@ -8,7 +8,6 @@ import {
 import { WorkspaceMembershipStatus, WorkspaceRole, WorkspaceStatus } from "../domains/workspace/WorkspaceRoles.js";
 import type { IWorkspaceRepository, CreateWorkspaceWithOwnerParams, UpdateWorkspaceForMemberParams } from "../domains/workspace/WorkspaceRepository.js";
 import type { WorkspaceForUser, WorkspaceRecord } from "../domains/workspace/WorkspaceTypes.js";
-import { WorkspaceInvitationModel } from "../models/WorkspaceInvitation.model.js";
 import { WorkspaceMembershipModel } from "../models/WorkspaceMembership.model.js";
 import { WorkspaceModel, type IWorkspace } from "../models/Workspace.model.js";
 
@@ -57,10 +56,9 @@ function isDuplicateSlugError(error: unknown): boolean {
 
 function isTransactionUnsupportedError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
-  const candidate = error as { code?: number; codeName?: string; message?: string };
+  const candidate = error as { code?: number; message?: string };
   return (
     candidate.code === 20 ||
-    candidate.codeName === "IllegalOperation" ||
     Boolean(candidate.message?.includes("Transaction numbers are only allowed on a replica set member or mongos"))
   );
 }
