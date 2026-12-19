@@ -1139,6 +1139,22 @@ describe("Auth Routes - Membership Resolution", () => {
       );
     });
 
+    it("rejects invitation acceptance when the account email is not verified", async () => {
+      mockGetUser.mockResolvedValue({
+        data: { user: mockSupabaseUser({ email_confirmed_at: null }) },
+        error: null,
+      });
+
+      const response = await request(app)
+        .post("/api/auth/invitations/accept")
+        .set("Authorization", "Bearer valid-token")
+        .send({ token: "x".repeat(48) });
+
+      expect(response.status).toBe(403);
+      expect(response.body.error).toBe("email_unverified");
+      expect(mockInvitationAccept).not.toHaveBeenCalled();
+    });
+
     it("accepts an invitation using the verified user's email and identity", async () => {
       const response = await request(app)
         .post("/api/auth/invitations/accept")

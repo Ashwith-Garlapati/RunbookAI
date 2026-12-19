@@ -688,6 +688,7 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
           null,
         slackAppInstalled: Boolean(teamInstallation?.botToken),
         slackInstallationConflict,
+        workspaceRole: membership.role,
       });
     } catch (err) {
       console.error("workspace-integration-status error:", err);

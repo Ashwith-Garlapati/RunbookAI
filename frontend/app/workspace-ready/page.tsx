@@ -10,6 +10,7 @@ type WorkspaceStatus = {
   slackConnected: boolean;
   slackTeamId: string | null;
   slackTeamName: string | null;
+  workspaceRole: "owner" | "admin" | "member" | null;
 };
 
 export default function WorkspaceReadyPage() {
@@ -63,6 +64,7 @@ export default function WorkspaceReadyPage() {
           slackConnected: Boolean(payload.slackConnected),
           slackTeamId: payload.slackTeamId ?? null,
           slackTeamName: payload.slackTeamName ?? null,
+          workspaceRole: payload.workspaceRole ?? null,
         });
       } catch (loadError) {
         console.error("Workspace ready page failed to load:", loadError);
@@ -115,7 +117,7 @@ export default function WorkspaceReadyPage() {
                 <span aria-hidden="true" className="material-symbols-outlined text-[18px]">open_in_new</span>
               </a>
             )}
-            {!joined && workspaceId && (
+            {!joined && workspaceId && (workspace?.workspaceRole === "owner" || workspace?.workspaceRole === "admin") && (
               <a
                 href={`/invite-team?workspaceId=${encodeURIComponent(workspaceId)}`}
                 className="font-label text-label-md text-light-primary dark:text-dark-primary underline underline-offset-2"
