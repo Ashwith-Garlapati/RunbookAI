@@ -763,7 +763,30 @@ describe("Auth Routes - Membership Resolution", () => {
   });
 
   describe("POST /api/auth/workspace-status", () => {
-    it("returns connected status for Slack OIDC user with installation", async () => {
+    it("returns connected status when the Slack installation is linked to a RunbookAI workspace", async () => {
+      mockGetUser.mockResolvedValue({
+        data: { user: mockSupabaseUser() },
+        error: null,
+      });
+      mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation({
+        workspaceId: "workspace-123",
+      })));
+
+      const response = await request(app)
+        .post("/api/auth/workspace-status")
+        .set("Authorization", "Bearer valid-token");
+
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({
+        connected: true,
+        appInstalled: true,
+        linkedWorkspaceId: "workspace-123",
+        teamId: "T123",
+        redirectTo: "/workspace-selector",
+      });
+    });
+
+    it("routes a manually installed but unlinked Slack app to workspace creation", async () => {
       mockGetUser.mockResolvedValue({
         data: { user: mockSupabaseUser() },
         error: null,
@@ -775,12 +798,16 @@ describe("Auth Routes - Membership Resolution", () => {
         .set("Authorization", "Bearer valid-token");
 
       expect(response.status).toBe(200);
-      expect(response.body.connected).toBe(true);
-      expect(response.body.teamId).toBe("T123");
-      expect(response.body.redirectTo).toBe("/workspace-selector");
+      expect(response.body).toMatchObject({
+        connected: false,
+        appInstalled: true,
+        linkedWorkspaceId: null,
+        teamId: "T123",
+        redirectTo: "/organization-details",
+      });
     });
 
-    it("returns not connected when no installation", async () => {
+    it("returns not installed when no Slack installation exists", async () => {
       mockGetUser.mockResolvedValue({
         data: { user: mockSupabaseUser() },
         error: null,
@@ -792,8 +819,12 @@ describe("Auth Routes - Membership Resolution", () => {
         .set("Authorization", "Bearer valid-token");
 
       expect(response.status).toBe(200);
-      expect(response.body.connected).toBe(false);
-      expect(response.body.redirectTo).toBe("/organization-details");
+      expect(response.body).toMatchObject({
+        connected: false,
+        appInstalled: false,
+        linkedWorkspaceId: null,
+        redirectTo: "/organization-details",
+      });
     });
 
     it("returns 400 when Slack identity missing from session", async () => {
