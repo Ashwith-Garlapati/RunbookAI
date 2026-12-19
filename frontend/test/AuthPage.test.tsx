@@ -2,7 +2,7 @@
  * Main authentication page tests.
  *
  * Covers OTP request + navigation to /verify-email, validation, and that the
- * Slack is not used for initial authentication; email OTP is the sign-in path.
+ * Email OTP is the initial authentication method; Slack is connected during workspace onboarding.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
