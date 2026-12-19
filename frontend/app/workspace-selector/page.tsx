@@ -125,8 +125,8 @@ export default function WorkspaceSelector() {
             <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant text-center">
               No workspaces found for your account.
             </p>
-            <a href="/connect-workspace" className="font-label text-label-md text-light-primary dark:text-dark-primary hover:underline">
-              Connect a workspace
+            <a href="/organization-details" className="font-label text-label-md text-light-primary dark:text-dark-primary hover:underline">
+              Create your workspace
             </a>
           </div>
         )}
