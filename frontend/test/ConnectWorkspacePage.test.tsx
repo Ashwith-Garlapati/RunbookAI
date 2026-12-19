@@ -79,7 +79,7 @@ describe("ConnectWorkspacePage", () => {
 
     render(<ConnectWorkspacePage />);
 
-    expect(await screen.findByRole("status")).toHaveTextContent("Slack connected");
+    expect(await screen.findByRole("status", { name: "Slack connection status" })).toHaveTextContent("Slack connected");
     expect(screen.getByText(/RunbookAI is connected to Acme Slack/i)).toBeInTheDocument();
 
     await waitFor(() => {
