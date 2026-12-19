@@ -141,6 +141,7 @@ export default function ConnectWorkspacePage() {
 
       if (!response.ok || typeof payload.installUrl !== "string") {
         setError(payload.message ?? "Unable to start Slack installation. Please try again.");
+        setInstalling(false);
         return;
       }
 
