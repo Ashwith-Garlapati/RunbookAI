@@ -1,11 +1,20 @@
 ﻿import { Router, type Request, type Response } from "express";
+import { createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import InstallationModel from "../../models/Installation.model.js";
 import SlackUserWorkspaceMembershipModel from "../../models/SlackUserWorkspaceMembership.model.js";
 import { decryptToken } from "../../slack/tokenCrypto.js";
 import { WebClient } from "@slack/web-api";
 import { WorkspaceService } from "../../domains/workspace/WorkspaceService.js";
+import { WorkspaceInvitationService } from "../../domains/workspace/WorkspaceInvitationService.js";
+import { MongoWorkspaceInvitationRepository } from "../../infrastructure/MongoWorkspaceInvitationRepository.js";
+import { WorkspaceInvitationModel } from "../../models/WorkspaceInvitation.model.js";
+import { sendWorkspaceInvitationEmail } from "../../integrations/workspaceInvitationEmail.js";
 import {
+  WorkspaceAccessDeniedError,
+  WorkspaceInvitationConflictError,
+  WorkspaceInvitationNotFoundError,
+  WorkspaceNotFoundError,
   WorkspacePersistenceError,
   WorkspaceSlugConflictError,
   WorkspaceValidationError,
@@ -16,6 +25,7 @@ import { WorkspaceMembershipModel } from "../../models/WorkspaceMembership.model
 import {
   WorkspaceMembershipStatus,
   WorkspaceRole,
+  WorkspaceInvitationStatus,
   WorkspaceStatus,
 } from "../../domains/workspace/WorkspaceRoles.js";
 
@@ -47,6 +57,7 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
 
   const router = Router();
   const workspaceService = new WorkspaceService(new MongoWorkspaceRepository());
+  const workspaceInvitationService = new WorkspaceInvitationService(new MongoWorkspaceInvitationRepository());
 
   /** Verify a Supabase access token and return the user, or null. */
   async function verifyUser(req: Request) {
@@ -779,6 +790,203 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
     } catch (err) {
       console.error("slack install launch error:", err);
       return res.status(500).json({ error: "internal_error", message: "Unable to start Slack installation" });
+    }
+  });
+
+  /**
+   * POST /api/auth/workspaces/:workspaceId/invitations
+   * Creates a 7-day Admin/Member invitation. Only Owners/Admins may invite.
+   */
+  router.post("/workspaces/:workspaceId/invitations", async (req, res) => {
+    try {
+      const user = await verifyUser(req);
+      if (!user) return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
+
+      const workspaceId = typeof req.params.workspaceId === "string" ? req.params.workspaceId.trim() : "";
+      const body = req.body as { email?: unknown; role?: unknown } | undefined;
+      if (!workspaceId || !body || typeof body.email !== "string") {
+        return res.status(400).json({ error: "bad_request", message: "Workspace ID and invitee email are required" });
+      }
+
+      const result = await workspaceInvitationService.createInvitation({
+        workspaceId,
+        actorUserId: user.id,
+        email: body.email,
+        role: body.role,
+      });
+
+      const workspace = await WorkspaceModel.findOne({
+        _id: workspaceId,
+        status: WorkspaceStatus.Active,
+      }).select("name").lean().exec();
+      if (!workspace) return res.status(404).json({ error: "WORKSPACE_NOT_FOUND", message: "Workspace not found" });
+
+      const frontendUrl = process.env.FRONTEND_URL ?? "http://localhost:3000";
+      const invitationUrlObject = new URL("/accept-invitation", frontendUrl);
+      invitationUrlObject.searchParams.set("token", result.token);
+      const invitationUrl = invitationUrlObject.toString();
+
+      const emailSent = await sendWorkspaceInvitationEmail({
+        to: result.invitation.email,
+        workspaceName: workspace.name,
+        role: result.invitation.role,
+        invitationUrl,
+      });
+
+      return res.status(201).json({
+        invitation: result.invitation,
+        invitationUrl,
+        emailSent,
+        deliveryMessage: emailSent
+          ? "Invitation email sent."
+          : "Invitation saved. Email delivery is not configured or is temporarily unavailable; copy the invitation link to share it securely.",
+      });
+    } catch (error) {
+      if (error instanceof WorkspaceValidationError) return res.status(400).json({ error: error.code, message: error.message });
+      if (error instanceof WorkspaceAccessDeniedError) return res.status(403).json({ error: error.code, message: error.message });
+      if (error instanceof WorkspaceNotFoundError) return res.status(404).json({ error: error.code, message: error.message });
+      if (error instanceof WorkspaceInvitationConflictError) return res.status(409).json({ error: error.code, message: error.message });
+      if (error instanceof WorkspacePersistenceError) return res.status(503).json({ error: error.code, message: error.message });
+      console.error("create workspace invitation error:", error);
+      return res.status(500).json({ error: "internal_error", message: "Unable to create invitation" });
+    }
+  });
+
+  /**
+   * GET /api/auth/workspaces/:workspaceId/invitations
+   * Returns invitation history without raw invitation tokens or token hashes.
+   */
+  router.get("/workspaces/:workspaceId/invitations", async (req, res) => {
+    try {
+      const user = await verifyUser(req);
+      if (!user) return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
+
+      const workspaceId = typeof req.params.workspaceId === "string" ? req.params.workspaceId.trim() : "";
+      if (!workspaceId) return res.status(400).json({ error: "bad_request", message: "workspaceId is required" });
+
+      const invitations = await workspaceInvitationService.listInvitations(workspaceId, user.id);
+      const workspace = await WorkspaceModel.findOne({
+        _id: workspaceId,
+        status: WorkspaceStatus.Active,
+      }).select("name").lean().exec();
+
+      return res.status(200).json({
+        workspace: workspace ? { id: workspaceId, name: workspace.name } : null,
+        invitations,
+      });
+    } catch (error) {
+      if (error instanceof WorkspaceAccessDeniedError) return res.status(403).json({ error: error.code, message: error.message });
+      if (error instanceof WorkspaceNotFoundError) return res.status(404).json({ error: error.code, message: error.message });
+      console.error("list workspace invitations error:", error);
+      return res.status(500).json({ error: "internal_error", message: "Unable to load invitations" });
+    }
+  });
+
+  /**
+   * DELETE /api/auth/workspaces/:workspaceId/invitations/:invitationId
+   * Only an active Owner/Admin may revoke a pending invitation.
+   */
+  router.delete("/workspaces/:workspaceId/invitations/:invitationId", async (req, res) => {
+    try {
+      const user = await verifyUser(req);
+      if (!user) return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
+
+      const workspaceId = typeof req.params.workspaceId === "string" ? req.params.workspaceId.trim() : "";
+      const invitationId = typeof req.params.invitationId === "string" ? req.params.invitationId.trim() : "";
+      if (!workspaceId || !invitationId) {
+        return res.status(400).json({ error: "bad_request", message: "Workspace and invitation IDs are required" });
+      }
+
+      const invitation = await workspaceInvitationService.revokeInvitation(workspaceId, invitationId, user.id);
+      return res.status(200).json({ invitation });
+    } catch (error) {
+      if (error instanceof WorkspaceValidationError) return res.status(400).json({ error: error.code, message: error.message });
+      if (error instanceof WorkspaceAccessDeniedError) return res.status(403).json({ error: error.code, message: error.message });
+      if (error instanceof WorkspaceNotFoundError || error instanceof WorkspaceInvitationNotFoundError) {
+        return res.status(404).json({ error: error.code, message: error.message });
+      }
+      if (error instanceof WorkspaceInvitationConflictError) return res.status(409).json({ error: error.code, message: error.message });
+      if (error instanceof WorkspacePersistenceError) return res.status(503).json({ error: error.code, message: error.message });
+      console.error("revoke workspace invitation error:", error);
+      return res.status(500).json({ error: "internal_error", message: "Unable to revoke invitation" });
+    }
+  });
+
+  /**
+   * POST /api/auth/invitations/preview
+   * A bearer invitation URL reveals only its intended email, workspace, role,
+   * and expiry. It does not grant workspace access.
+   */
+  router.post("/invitations/preview", async (req, res) => {
+    try {
+      const token = (req.body as { token?: unknown } | undefined)?.token;
+      if (typeof token !== "string" || token.length < 32 || token.length > 256) {
+        return res.status(400).json({ error: "bad_request", message: "A valid invitation token is required" });
+      }
+
+      const tokenHash = createHash("sha256").update(token).digest("hex");
+      const invitation = await WorkspaceInvitationModel.findOne({
+        tokenHash,
+        status: WorkspaceInvitationStatus.Pending,
+        expiresAt: { $gt: new Date() },
+      }).lean().exec();
+      if (!invitation) {
+        return res.status(404).json({ error: "invitation_not_found", message: "This invitation is invalid, expired, or has already been used" });
+      }
+
+      const workspace = await WorkspaceModel.findOne({
+        _id: invitation.workspaceId,
+        status: WorkspaceStatus.Active,
+      }).select("name").lean().exec();
+      if (!workspace) {
+        return res.status(404).json({ error: "invitation_not_found", message: "This invitation is no longer available" });
+      }
+
+      return res.status(200).json({
+        email: invitation.email,
+        role: invitation.role,
+        workspaceId: invitation.workspaceId,
+        workspaceName: workspace.name,
+        expiresAt: invitation.expiresAt,
+      });
+    } catch (error) {
+      console.error("workspace invitation preview error:", error);
+      return res.status(500).json({ error: "internal_error", message: "Unable to load invitation" });
+    }
+  });
+
+  /**
+   * POST /api/auth/invitations/accept
+   * The authenticated account email must exactly match the invitation email.
+   * Membership creation/reactivation and invitation consumption are atomic.
+   */
+  router.post("/invitations/accept", async (req, res) => {
+    try {
+      const user = await verifyUser(req);
+      if (!user) return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
+      if (typeof user.email !== "string" || !user.email.trim()) {
+        return res.status(403).json({ error: "email_required", message: "Your authenticated account does not have an email address" });
+      }
+
+      const token = (req.body as { token?: unknown } | undefined)?.token;
+      if (typeof token !== "string") return res.status(400).json({ error: "bad_request", message: "Invitation token is required" });
+
+      const result = await workspaceInvitationService.acceptInvitation({
+        token,
+        acceptedByUserId: user.id,
+        email: user.email,
+      });
+      return res.status(200).json({ accepted: true, ...result });
+    } catch (error) {
+      if (error instanceof WorkspaceValidationError) return res.status(400).json({ error: error.code, message: error.message });
+      if (error instanceof WorkspaceAccessDeniedError) return res.status(403).json({ error: error.code, message: error.message });
+      if (error instanceof WorkspaceInvitationNotFoundError || error instanceof WorkspaceNotFoundError) {
+        return res.status(404).json({ error: error.code, message: error.message });
+      }
+      if (error instanceof WorkspaceInvitationConflictError) return res.status(409).json({ error: error.code, message: error.message });
+      if (error instanceof WorkspacePersistenceError) return res.status(503).json({ error: error.code, message: error.message });
+      console.error("accept workspace invitation error:", error);
+      return res.status(500).json({ error: "internal_error", message: "Unable to accept invitation" });
     }
   });
 
