@@ -235,9 +235,15 @@ export default function InviteTeamPage() {
               />
             </label>
 
-            <label className="flex flex-col gap-1.5">
-              <span className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">Workspace role</span>
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="workspace-role"
+                className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface"
+              >
+                Workspace role
+              </label>
               <select
+                id="workspace-role"
                 value={role}
                 onChange={(event) => setRole(event.target.value as "admin" | "member")}
                 className="w-full px-3.5 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-body-md text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none"
@@ -245,10 +251,10 @@ export default function InviteTeamPage() {
                 <option value="member">Member — respond to incidents and collaborate</option>
                 <option value="admin">Admin — manage workspace settings and team</option>
               </select>
-              <span className="font-body text-body-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <p className="font-body text-body-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 Owner access cannot be granted through an invitation.
-              </span>
-            </label>
+              </p>
+            </div>
 
             <button
               type="submit"
