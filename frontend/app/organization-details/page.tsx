@@ -158,7 +158,7 @@ export default function OrganizationDetailsPage() {
 
       const payload = (await response.json().catch(() => ({}))) as {
         message?: string;
-        workspace?: { id?: string };
+        workspace?: { id?: string; name?: string; slug?: string };
       };
 
       if (response.status === 401) {
@@ -176,7 +176,13 @@ export default function OrganizationDetailsPage() {
         return;
       }
 
-      router.push("/connect-workspace");
+      const createdWorkspaceId = payload.workspace?.id;
+      if (!createdWorkspaceId) {
+        setError("Workspace was created, but its identifier was missing from the response. Please refresh and check your workspaces.");
+        return;
+      }
+
+      router.push(`/connect-workspace?workspaceId=${encodeURIComponent(createdWorkspaceId)}`);
     } catch (submitError) {
       console.error("Organization details submission failed:", submitError);
       setError("Unable to reach RunbookAI. Check your connection and try again.");
