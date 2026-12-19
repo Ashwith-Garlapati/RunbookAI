@@ -2,7 +2,13 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import mongoose from "mongoose";
-import { App, ExpressReceiver, SocketModeReceiver, type Installation } from "@slack/bolt";
+import {
+    App,
+    ExpressReceiver,
+    SocketModeReceiver,
+    type Installation,
+    type InstallURLOptions,
+} from "@slack/bolt";
 import { Octokit } from "@octokit/rest";
 
 import InstallationModel from "./models/Installation.model.js";
@@ -239,12 +245,7 @@ const connectDB = async () => {
             throw new Error("Slack OAuth state is invalid, expired, or already used");
           }
 
-          return record.installOptions as {
-            scopes: string[] | string;
-            metadata?: string;
-            redirectUri?: string;
-            userScopes?: string[] | string;
-          };
+          return record.installOptions as unknown as InstallURLOptions;
         },
       },
       callbackOptions: {
