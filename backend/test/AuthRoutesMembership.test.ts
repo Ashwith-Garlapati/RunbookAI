@@ -793,7 +793,7 @@ describe("Auth Routes - Membership Resolution", () => {
 
       expect(response.status).toBe(200);
       expect(response.body.connected).toBe(false);
-      expect(response.body.redirectTo).toBe("/connect-workspace");
+      expect(response.body.redirectTo).toBe("/organization-details");
     });
 
     it("returns 400 when Slack identity missing from session", async () => {
@@ -837,7 +837,10 @@ describe("Auth Routes - Membership Resolution", () => {
         workspaceId: "workspace-123",
         workspaceName: "Acme Engineering",
         slackConnected: true,
+        slackTeamId: "T123",
         slackTeamName: "Acme Slack",
+        slackAppInstalled: true,
+        slackInstallationConflict: false,
       });
       expect(mockWorkspaceMembershipModelFindOne).toHaveBeenCalledWith({
         workspaceId: "workspace-123",
@@ -878,6 +881,7 @@ describe("Auth Routes - Membership Resolution", () => {
       expect(mockCreateSlackInstallLaunchUrl).toHaveBeenCalledWith({
         workspaceId: "workspace-123",
         initiatedByUserId: "supabase-user-123",
+        expectedSlackTeamId: "T123",
       });
     });
 
@@ -890,6 +894,23 @@ describe("Auth Routes - Membership Resolution", () => {
         .send({ workspaceId: "workspace-123" });
 
       expect(response.status).toBe(403);
+      expect(mockCreateSlackInstallLaunchUrl).not.toHaveBeenCalled();
+    });
+
+    it("rejects a Slack team that is already linked to another RunbookAI workspace", async () => {
+      mockInstallationFindOne
+        .mockReturnValueOnce(createLeanMock(null))
+        .mockReturnValueOnce(createLeanMock(mockInstallation({
+          workspaceId: "another-runbookai-workspace",
+        })));
+
+      const response = await request(app)
+        .post("/api/auth/slack/install-launch")
+        .set("Authorization", "Bearer valid-token")
+        .send({ workspaceId: "workspace-123" });
+
+      expect(response.status).toBe(409);
+      expect(response.body.error).toBe("slack_team_already_linked");
       expect(mockCreateSlackInstallLaunchUrl).not.toHaveBeenCalled();
     });
 
