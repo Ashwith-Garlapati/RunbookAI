@@ -186,7 +186,7 @@ describe("Auth Routes - Membership Resolution", () => {
 
       expect(response.status).toBe(201);
       expect(response.body.workspace.id).toBe("workspace-123");
-      expect(mockWorkspaceSlugAvailable).toHaveBeenCalledWith("acme-engineering", undefined);
+      expect(mockWorkspaceSlugAvailable).toHaveBeenCalledWith("acme-engineering");
       expect(mockWorkspaceCreateWithOwner).toHaveBeenCalledWith({
         name: "Acme Engineering",
         slug: "acme-engineering",
