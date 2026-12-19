@@ -3,6 +3,8 @@ import mongoose, { Schema, Document } from "mongoose";
 export interface IInstallation extends Document {
     teamId: string;
     teamName: string;
+    /** RunbookAI workspace this Slack team is linked to (MVP: one-to-one). */
+    workspaceId?: string;
     botToken: string;
     botUserId: string;
     botId?: string;
@@ -21,6 +23,10 @@ const installationSchema = new Schema<IInstallation>({
     },
     teamName: {
         type: String,
+    },
+    workspaceId: {
+        type: String,
+        trim: true,
     },
     botToken: {
         type: String,
@@ -47,6 +53,17 @@ const installationSchema = new Schema<IInstallation>({
         default: Date.now
     }
 });
+
+// A RunbookAI workspace can be linked to at most one Slack team. Legacy
+// installations without workspaceId remain outside this partial unique index.
+installationSchema.index(
+    { workspaceId: 1 },
+    {
+        unique: true,
+        partialFilterExpression: { workspaceId: { $type: "string" } },
+        name: "uniq_installation_workspace_id",
+    }
+);
 
 const InstallationModel = mongoose.model<IInstallation>("Installation", installationSchema);
 
