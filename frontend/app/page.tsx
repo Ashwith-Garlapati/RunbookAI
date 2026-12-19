@@ -143,8 +143,6 @@ export default function AuthPage() {
           </div>
         )}
 
-
-
         {/* Divider */}
         <div className="flex items-center gap-3 flex-shrink-0" aria-hidden="true">
           <div className="h-px flex-1 bg-light-outline-variant dark:bg-dark-outline-variant" />
