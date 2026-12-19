@@ -157,4 +157,11 @@ describe("AuthPage", () => {
     expect(mockAuth.signInWithOAuth).not.toHaveBeenCalled();
   });
 
+  it("keeps the Microsoft button disabled as Coming Soon", async () => {
+    render(<AuthPage />);
+
+    const msButton = await screen.findByRole("button", { name: /continue with microsoft/i });
+    expect(msButton).toBeDisabled();
+  });
+
 });
