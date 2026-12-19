@@ -1,156 +1,254 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { AuthShell, useAuthTheme } from "@/components/AuthShell";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
+import { getBackendUrl } from "@/lib/workspaceResolution";
 
-export default function ConnectWorkspace() {
-  const [slackTeamId, setSlackTeamId] = useState<string | null>(null);
+interface WorkspaceIntegrationStatus {
+  workspaceId: string;
+  workspaceName: string;
+  slackConnected: boolean;
+  slackTeamName: string | null;
+}
+
+export default function ConnectWorkspacePage() {
+  const router = useRouter();
+  const { mounted, theme, toggleTheme } = useAuthTheme();
+
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [workspaceName, setWorkspaceName] = useState<string | null>(null);
   const [slackTeamName, setSlackTeamName] = useState<string | null>(null);
+  const [slackConnected, setSlackConnected] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [requesting, setRequesting] = useState(false);
-  const [requested, setRequested] = useState(false);
+  const [installing, setInstalling] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const load = async () => {
-      const supabase = getSupabaseBrowserClient();
-      const { data: { session } } = await supabase.auth.getSession();
+    let cancelled = false;
 
-      if (!session) {
-        window.location.href = "/";
-        return;
+    const loadWorkspaceConnection = async () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const requestedWorkspaceId = params.get("workspaceId");
+
+        if (!requestedWorkspaceId) {
+          router.replace("/organization-details");
+          return;
+        }
+
+        const supabase = getSupabaseBrowserClient();
+        const {
+          data: { session },
+          error: sessionError,
+        } = await supabase.auth.getSession();
+
+        if (cancelled) return;
+
+        if (sessionError || !session?.access_token) {
+          router.replace("/");
+          return;
+        }
+
+        setAccessToken(session.access_token);
+        setWorkspaceId(requestedWorkspaceId);
+
+        const response = await fetch(
+          `${getBackendUrl()}/api/auth/workspace-integration-status`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${session.access_token}`,
+            },
+            body: JSON.stringify({ workspaceId: requestedWorkspaceId }),
+          },
+        );
+
+        const payload = (await response.json().catch(() => ({}))) as
+          Partial<WorkspaceIntegrationStatus> & { message?: string };
+
+        if (cancelled) return;
+
+        if (response.status === 401) {
+          router.replace("/");
+          return;
+        }
+
+        if (!response.ok) {
+          setError(payload.message ?? "We couldn't verify your workspace. Please return to setup and try again.");
+          return;
+        }
+
+        setWorkspaceName(payload.workspaceName ?? "your RunbookAI workspace");
+        setSlackConnected(Boolean(payload.slackConnected));
+        setSlackTeamName(payload.slackTeamName ?? null);
+
+        if (params.get("slackConnection") === "failed" && !payload.slackConnected) {
+          setError("Slack installation did not complete. Check that you have permission to install apps in Slack, then try again.");
+        }
+      } catch (loadError) {
+        console.error("Workspace Slack connection status failed:", loadError);
+        if (!cancelled) setError("Unable to reach RunbookAI. Check your connection and try again.");
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-
-      // Pull Slack workspace info from user metadata if present
-      const meta = session.user.user_metadata ?? {};
-      setSlackTeamId(meta["https://slack.com/team_id"] ?? null);
-      setSlackTeamName(meta["https://slack.com/team_name"] ?? null);
-      setLoading(false);
     };
 
-    load();
-  }, []);
+    void loadWorkspaceConnection();
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
-  const handleRequestAccess = async () => {
-    const supabase = getSupabaseBrowserClient();
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session?.access_token) return;
+  const handleInstallSlack = useCallback(async () => {
+    if (!accessToken || !workspaceId || installing) return;
 
-    setRequesting(true);
+    setInstalling(true);
     setError(null);
 
     try {
-      const res = await fetch(
-        `${process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:3000"}/api/auth/request-access`,
+      const response = await fetch(
+        `${getBackendUrl()}/api/auth/slack/install-launch`,
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${session.access_token}`,
+            Authorization: `Bearer ${accessToken}`,
           },
-          body: JSON.stringify({
-            slackTeamId,
-          }),
-        }
+          body: JSON.stringify({ workspaceId }),
+        },
       );
 
-      if (!res.ok) {
-        setError("Failed to submit your request. Please try again.");
-        setRequesting(false);
+      const payload = (await response.json().catch(() => ({}))) as {
+        installUrl?: string;
+        message?: string;
+      };
+
+      if (response.status === 401) {
+        router.replace("/");
         return;
       }
 
-      setRequested(true);
-    } catch (err) {
-      setError("An unexpected error occurred.");
-    } finally {
-      setRequesting(false);
+      if (response.status === 409) {
+        // Another tab may have completed the installation. Reload server state
+        // rather than trusting the response body to claim that Slack is linked.
+        window.location.reload();
+        return;
+      }
+
+      if (!response.ok || typeof payload.installUrl !== "string") {
+        setError(payload.message ?? "Unable to start Slack installation. Please try again.");
+        return;
+      }
+
+      const installUrl = new URL(payload.installUrl);
+      if (installUrl.protocol !== "https:" && installUrl.protocol !== "http:") {
+        throw new Error("Invalid Slack installation URL");
+      }
+
+      window.location.assign(installUrl.toString());
+    } catch (installError) {
+      console.error("Slack installation launch failed:", installError);
+      setError("Unable to start Slack installation. Check your connection and try again.");
+      setInstalling(false);
     }
-  };
+  }, [accessToken, installing, router, workspaceId]);
 
-  const handleInstallSlackApp = () => {
-    // Reuse the existing Slack app installation OAuth flow served by the backend
-    window.location.href = `${process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:3000"}/slack/install`;
-  };
-
-  if (loading) {
-    return (
-      <div className="h-screen w-full flex items-center justify-center bg-light-surface dark:bg-dark-surface">
-        <span className="w-8 h-8 rounded-full border-2 border-light-primary dark:border-dark-primary border-t-transparent anim-spin" aria-hidden="true" />
-      </div>
-    );
-  }
+  if (!mounted) return null;
 
   return (
-    <div className="h-screen w-full flex items-center justify-center bg-light-surface dark:bg-dark-surface">
-      <div className="w-full max-w-md px-6 py-12 flex flex-col gap-6 text-center">
-        <div className="flex flex-col items-center gap-3">
-          <span className="material-symbols-outlined text-[48px] text-light-primary dark:text-dark-primary" aria-hidden="true">
-            add_business
-          </span>
-          <h1 className="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">
-            Connect your Slack workspace
-          </h1>
-          <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty">
-            {slackTeamName
-              ? `Your Slack workspace "${slackTeamName}" isn't connected to RunbookAI yet.`
-              : "Your Slack workspace isn't connected to RunbookAI yet."}
-          </p>
-        </div>
-
-        {requested && (
-          <div role="status" aria-live="polite" className="flex items-start gap-2 p-3.5 rounded-md border border-light-primary/30 dark:border-dark-primary/30 bg-light-primary/5 dark:bg-dark-primary/5 text-left">
-            <span className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0" aria-hidden="true">
-              mark_email_read
+    <AuthShell theme={theme} onToggleTheme={toggleTheme}>
+      <div className="w-full max-w-[448px] mx-auto flex-1 flex flex-col justify-center py-gutter-md gap-gutter-lg overflow-y-auto overflow-x-hidden pr-2">
+        <div className="flex flex-col gap-gutter-sm">
+          <div className="flex items-center gap-2">
+            <span className="font-label text-label-sm tracking-[0.14em] uppercase text-light-primary dark:text-dark-primary">
+              Workspace setup
             </span>
-            <span className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">
-              Request sent. A workspace admin will review your access request.
+            <span className="h-px flex-1 bg-light-outline-variant dark:bg-dark-outline-variant" />
+            <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              02 / 03
             </span>
           </div>
-        )}
 
-        {error && (
-          <div role="alert" className="flex items-start gap-2 p-3.5 rounded-md border border-light-error/40 dark:border-dark-error/40 bg-light-error/5 dark:bg-dark-error/5 text-left">
-            <span className="material-symbols-outlined text-[18px] text-light-error dark:text-dark-error shrink-0" aria-hidden="true">error</span>
-            <span className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">{error}</span>
+          <div className="h-1.5 rounded-full overflow-hidden bg-light-surface-container-high dark:bg-dark-surface-container-high">
+            <div className={`h-full rounded-full bg-light-primary dark:bg-dark-primary ${slackConnected ? "w-2/3" : "w-1/2"}`} />
           </div>
-        )}
 
-        <div className="flex flex-col gap-3">
-          <button
-            type="button"
-            onClick={handleInstallSlackApp}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:opacity-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-opacity disabled:opacity-70"
-          >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">install_desktop</span>
-            <span className="font-label text-label-lg">Install RunbookAI for Slack</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleRequestAccess}
-            disabled={requesting || requested}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors disabled:opacity-70"
-          >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">outgoing_mail</span>
-            <span className="font-label text-label-lg">
-              {requested ? "Request sent" : requesting ? "Sending…" : "Ask an admin for access"}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => { window.location.href = "/"; }}
-            className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface hover:underline underline-offset-4 mt-2"
-          >
-            Back to sign in
-          </button>
+          <header className="flex flex-col gap-2 pt-2">
+            <h1 className="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface text-balance">
+              Connect your Slack workspace
+            </h1>
+            <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty">
+              Link Slack to {workspaceName ?? "your RunbookAI workspace"} so RunbookAI can receive incident signals and coordinate response workflows.
+            </p>
+          </header>
         </div>
 
-        <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-          Workspace setup requires a Slack admin to install the RunbookAI app. Once installed, your workspace will be ready.
-        </p>
+        {loading ? (
+          <div className="flex items-center justify-center py-10" role="status" aria-label="Checking Slack connection">
+            <span className="w-7 h-7 rounded-full border-2 border-light-primary dark:border-dark-primary border-t-transparent anim-spin" aria-hidden="true" />
+          </div>
+        ) : (
+          <div className="flex flex-col gap-gutter-md">
+            {slackConnected ? (
+              <div role="status" aria-live="polite" className="flex flex-col gap-3 p-4 rounded-md border border-light-primary/30 dark:border-dark-primary/30 bg-light-primary/5 dark:bg-dark-primary/5">
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-[20px] text-light-primary dark:text-dark-primary" aria-hidden="true">check_circle</span>
+                  <span className="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">Slack connected</span>
+                </div>
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  {slackTeamName ? `RunbookAI is now connected to ${slackTeamName}.` : "RunbookAI is now connected to your Slack workspace."}
+                </p>
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Your workspace connection is saved. The next setup step is inviting teammates.
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-start gap-3 p-4 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low text-left">
+                  <span className="material-symbols-outlined text-[22px] text-light-primary dark:text-dark-primary shrink-0" aria-hidden="true">admin_panel_settings</span>
+                  <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    Slack requires a workspace administrator to approve app installation. Only a RunbookAI workspace Owner or Admin can start this connection.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleInstallSlack}
+                  disabled={installing || !accessToken || !workspaceId}
+                  className="w-full inline-flex items-center justify-center gap-2 px-gutter-lg py-3 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:opacity-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary disabled:opacity-60 transition-opacity"
+                >
+                  {installing && (
+                    <span className="w-4 h-4 rounded-full border-2 border-light-on-primary dark:border-dark-on-primary border-t-transparent anim-spin" aria-hidden="true" />
+                  )}
+                  <span className="font-label text-label-lg">
+                    {installing ? "Opening Slack…" : "Install RunbookAI for Slack"}
+                  </span>
+                  {!installing && <span className="material-symbols-outlined text-[18px]" aria-hidden="true">open_in_new</span>}
+                </button>
+              </>
+            )}
+
+            {error && (
+              <div role="alert" aria-live="polite" className="flex items-start gap-2 p-3.5 rounded-md border border-light-error/40 dark:border-dark-error/40 bg-light-error/5 dark:bg-dark-error/5">
+                <span className="material-symbols-outlined text-[18px] text-light-error dark:text-dark-error shrink-0" aria-hidden="true">error</span>
+                <span className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">{error}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => router.push("/organization-details")}
+              className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface hover:underline underline-offset-4 mt-1"
+            >
+              Back to organization details
+            </button>
+          </div>
+        )}
       </div>
-    </div>
+    </AuthShell>
   );
 }
