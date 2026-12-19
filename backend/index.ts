@@ -206,7 +206,9 @@ const connectDB = async () => {
     signingSecret: slackSigningSecret,
     clientId: slackClientId,
     clientSecret: slackClientSecret,
-    stateSecret: process.env.SLACK_STATE_SECRET || 'runbookai-state-secret',
+    // A persisted custom stateStore is configured below, so no fallback
+    // signing secret is needed; avoid shipping a hard-coded state secret.
+    stateSecret: process.env.SLACK_STATE_SECRET,
     redirectUri: slackRedirectUri,
     installerOptions: {
       // Disable Bolt's generic install URL. All installations must begin from
