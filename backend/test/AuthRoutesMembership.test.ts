@@ -941,6 +941,7 @@ describe("Auth Routes - Membership Resolution", () => {
         slackTeamName: "Acme Slack",
         slackAppInstalled: true,
         slackInstallationConflict: false,
+        workspaceRole: "owner",
       });
       expect(mockWorkspaceMembershipModelFindOne).toHaveBeenCalledWith({
         workspaceId: "workspace-123",
@@ -1080,6 +1081,17 @@ describe("Auth Routes - Membership Resolution", () => {
         role: "admin",
         tokenHash: expect.stringMatching(/^[a-f0-9]{64}$/),
       }));
+    });
+
+    it("does not allow a workspace creator to invite their own email", async () => {
+      const response = await request(app)
+        .post("/api/auth/workspaces/workspace-123/invitations")
+        .set("Authorization", "Bearer valid-token")
+        .send({ email: " USER@example.com ", role: "member" });
+
+      expect(response.status).toBe(409);
+      expect(response.body.error).toBe("cannot_invite_self");
+      expect(mockInvitationCreate).not.toHaveBeenCalled();
     });
 
     it("rejects Owner as an invitational role", async () => {
