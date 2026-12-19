@@ -78,6 +78,24 @@ describe("AuthCallback", () => {
     expect(mockResolveWorkspaces).not.toHaveBeenCalled();
   });
 
+  it("still routes to workspace creation when the Slack app is installed but not linked to a RunbookAI workspace", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, {
+      connected: false,
+      appInstalled: true,
+      linkedWorkspaceId: null,
+      teamId: "T123",
+      teamName: "Acme Slack",
+      redirectTo: "/organization-details",
+    }));
+
+    render(<AuthCallback />);
+
+    await waitFor(() => {
+      expect(mockRouterReplace).toHaveBeenCalledWith("/organization-details");
+    });
+    expect(mockResolveWorkspaces).not.toHaveBeenCalled();
+  });
+
   it("resolves existing RunbookAI workspaces when the signed-in Slack team already has the app", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, {
       connected: true,
