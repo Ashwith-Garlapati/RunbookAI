@@ -36,7 +36,6 @@ export default function ConnectWorkspacePage() {
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [workspaceName, setWorkspaceName] = useState<string | null>(null);
   const [slackTeamName, setSlackTeamName] = useState<string | null>(null);
-  const [slackTeamId, setSlackTeamId] = useState<string | null>(null);
   const [slackConnected, setSlackConnected] = useState(false);
   const [slackAppInstalled, setSlackAppInstalled] = useState(false);
   const [slackInstallationConflict, setSlackInstallationConflict] = useState(false);
@@ -102,7 +101,6 @@ export default function ConnectWorkspacePage() {
 
         setWorkspaceName(payload.workspaceName ?? "your RunbookAI workspace");
         setSlackConnected(Boolean(payload.slackConnected));
-        setSlackTeamId(payload.slackTeamId ?? null);
         setSlackTeamName(payload.slackTeamName ?? null);
         setSlackAppInstalled(Boolean(payload.slackAppInstalled));
         setSlackInstallationConflict(Boolean(payload.slackInstallationConflict));
