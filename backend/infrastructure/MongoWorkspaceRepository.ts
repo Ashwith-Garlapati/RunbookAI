@@ -199,7 +199,7 @@ export class MongoWorkspaceRepository implements IWorkspaceRepository {
             role: { $in: [...params.allowedRoles] },
           },
           { $inc: { authorizationVersion: 1 } },
-          { new: true, session },
+          { returnDocument: "after", session },
         ).exec();
 
         if (!membership) throw new WorkspaceAccessDeniedError();
@@ -228,7 +228,7 @@ export class MongoWorkspaceRepository implements IWorkspaceRepository {
         const saved = await WorkspaceModel.findOneAndUpdate(
           { _id: params.workspaceId, status: WorkspaceStatus.Active },
           update,
-          { new: true, runValidators: true, session },
+          { returnDocument: "after", runValidators: true, session },
         ).exec();
 
         return saved ? toWorkspaceRecord(saved) : null;
