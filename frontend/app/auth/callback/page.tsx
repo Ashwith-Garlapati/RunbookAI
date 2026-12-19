@@ -1,13 +1,11 @@
 "use client";
 
 /**
- * Slack OIDC callback handler.
+ * Supabase authentication callback handler.
  *
- * First checks whether the authenticated Slack team already has RunbookAI
- * installed. New Slack users are sent to workspace creation; existing
- * installations continue through the standard workspace-resolution flow.
- * Email magic-link callbacks do not carry Slack identity and fall back to the
- * shared email-based workspace resolver.
+ * Email OTP sign-ins resolve existing RunbookAI memberships through the
+ * verified email. First-time users continue to workspace creation. Invitation
+ * callbacks return to the token-bound invitation flow without workspace lookup.
  */
 
 import { useEffect, useState } from "react";
