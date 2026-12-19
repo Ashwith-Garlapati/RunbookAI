@@ -76,6 +76,9 @@ import { InvestigationModel } from "./models/Investigation.model.js";
 import { SlackProcessedEventModel, AuditLogModel } from "./models/IncidentOps.model.js";
 import { ExternalIncidentIdentityModel } from "./models/ExternalIncidentIdentity.model.js";
 import SlackUserWorkspaceMembershipModel from "./models/SlackUserWorkspaceMembership.model.js";
+import { WorkspaceModel } from "./models/Workspace.model.js";
+import { WorkspaceMembershipModel } from "./models/WorkspaceMembership.model.js";
+import { WorkspaceInvitationModel } from "./models/WorkspaceInvitation.model.js";
 
 dotenv.config();
 
@@ -398,6 +401,10 @@ const start = async () => {
     await IncidentJobModel.ensureIndexes().catch((e) => console.warn("Job index ensure failed:", e));
     await ExternalIncidentIdentityModel.ensureIndexes();
     await SlackUserWorkspaceMembershipModel.ensureIndexes();
+    // Workspace indexes enforce slug, membership, and single-active-Owner invariants.
+    await WorkspaceModel.ensureIndexes();
+    await WorkspaceMembershipModel.ensureIndexes();
+    await WorkspaceInvitationModel.ensureIndexes();
     await WorkflowModel.ensureIndexes();
     await ProvisioningLeaseModel.ensureIndexes();
 
