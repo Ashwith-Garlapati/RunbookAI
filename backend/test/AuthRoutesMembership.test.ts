@@ -998,7 +998,11 @@ describe("Auth Routes - Membership Resolution", () => {
   });
 
   describe("POST /api/auth/slack/install-launch", () => {
-    it("issues a one-time install URL only to an active Owner or Admin", async () => {
+    it("issues a one-time install URL to an email-authenticated active Owner or Admin", async () => {
+      mockGetUser.mockResolvedValue({
+        data: { user: mockSupabaseUser({ user_metadata: {} }) },
+        error: null,
+      });
       mockInstallationFindOne.mockReturnValue(createLeanMock(null));
 
       const response = await request(app)
