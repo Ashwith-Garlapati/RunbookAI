@@ -1,4 +1,4 @@
-import mongoose, { Schema, type Document } from "mongoose";
+import mongoose, { Schema } from "mongoose";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -6,7 +6,8 @@ import {
   WorkspaceRole,
 } from "../domains/workspace/WorkspaceRoles.js";
 
-export interface IWorkspaceMembership extends Document {
+export interface IWorkspaceMembership {
+  _id: string;
   workspaceId: string;
   /** Supabase Auth user UUID. */
   userId: string;
