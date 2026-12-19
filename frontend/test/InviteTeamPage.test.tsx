@@ -2,14 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-const { mockRouterPush, mockRouterReplace, mockAuth } = vi.hoisted(() => ({
-  mockRouterPush: vi.fn(),
-  mockRouterReplace: vi.fn(),
-  mockAuth: { getSession: vi.fn() },
-}));
+const { mockRouterPush, mockRouterReplace, mockAuth, mockRouter } = vi.hoisted(() => {
+  const mockRouterPush = vi.fn();
+  const mockRouterReplace = vi.fn();
+  const mockAuth = { getSession: vi.fn() };
+  return {
+    mockRouterPush,
+    mockRouterReplace,
+    mockAuth,
+    mockRouter: { push: mockRouterPush, replace: mockRouterReplace },
+  };
+});
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mockRouterPush, replace: mockRouterReplace }),
+  useRouter: () => mockRouter,
 }));
 
 vi.mock("@/lib/supabase", () => ({
