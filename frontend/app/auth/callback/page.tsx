@@ -3,75 +3,160 @@
 /**
  * Slack OIDC callback handler.
  *
- * Exchanges the OAuth code for a Supabase session, then resolves RunbookAI
- * workspaces through the shared backend resolution flow — the same mechanism
- * the email OTP verification path uses. Email OTP verification does NOT route
- * through this page; it is handled by /verify-email.
+ * First checks whether the authenticated Slack team already has RunbookAI
+ * installed. New Slack users are sent to workspace creation; existing
+ * installations continue through the standard workspace-resolution flow.
+ * Email magic-link callbacks do not carry Slack identity and fall back to the
+ * shared email-based workspace resolver.
  */
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
-import { resolveWorkspaces, routeForResolution } from "@/lib/workspaceResolution";
+import {
+  getBackendUrl,
+  resolveWorkspaces,
+  routeForResolution,
+} from "@/lib/workspaceResolution";
+
+interface SlackWorkspaceStatus {
+  connected: boolean;
+  teamId: string;
+  teamName: string | null;
+  redirectTo: string;
+}
 
 export default function AuthCallback() {
+  const router = useRouter();
   const [status, setStatus] = useState<"loading" | "success" | "error">("loading");
   const [message, setMessage] = useState("Completing sign-in…");
 
   useEffect(() => {
+    let cancelled = false;
+
+    const navigate = (destination: string) => {
+      if (cancelled) return;
+      setStatus("success");
+      setMessage(
+        destination === "/organization-details"
+          ? "Slack sign-in complete. Let's create your RunbookAI workspace…"
+          : "Sign-in complete. Taking you to your workspace…",
+      );
+      router.replace(destination);
+    };
+
+    const fail = (nextMessage: string) => {
+      if (cancelled) return;
+      setStatus("error");
+      setMessage(nextMessage);
+    };
+
     const handleCallback = async () => {
-      const supabase = getSupabaseBrowserClient();
-
       try {
-        // Exchange the auth code for a session (detectSessionInUrl handles most cases)
-        const { data: { session }, error } = await supabase.auth.getSession();
+        const supabase = getSupabaseBrowserClient();
+        const {
+          data: { session },
+          error: sessionError,
+        } = await supabase.auth.getSession();
 
-        if (error || !session?.access_token) {
-          setStatus("error");
-          setMessage("Sign-in failed. The link may have expired. Please try again.");
+        if (cancelled) return;
+
+        if (sessionError || !session?.access_token) {
+          fail("Sign-in failed. The link may have expired. Please try again.");
           return;
         }
 
-        // Resolve eligible workspaces through the shared backend flow.
-        // The backend verifies the Supabase JWT and derives identity from it.
+        // The backend derives Slack team identity from the verified Supabase
+        // user. Do not send a team ID from the browser.
+        const workspaceStatusResponse = await fetch(
+          `${getBackendUrl()}/api/auth/workspace-status`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${session.access_token}`,
+            },
+            body: JSON.stringify({}),
+          },
+        );
+
+        const workspaceStatusPayload = (await workspaceStatusResponse
+          .json()
+          .catch(() => ({}))) as Partial<SlackWorkspaceStatus> & {
+            error?: string;
+            message?: string;
+          };
+
+        if (cancelled) return;
+
+        if (workspaceStatusResponse.status === 401) {
+          fail("Your session is no longer valid. Please sign in again.");
+          return;
+        }
+
+        if (workspaceStatusResponse.ok && typeof workspaceStatusPayload.connected === "boolean") {
+          if (!workspaceStatusPayload.connected) {
+            // A Slack app install cannot be associated until a RunbookAI
+            // workspace has been created. The required install step follows
+            // later in workspace onboarding.
+            navigate(workspaceStatusPayload.redirectTo === "/organization-details"
+              ? workspaceStatusPayload.redirectTo
+              : "/organization-details");
+            return;
+          }
+        } else if (
+          workspaceStatusResponse.status !== 400 ||
+          workspaceStatusPayload.error !== "slack_identity_missing"
+        ) {
+          fail(
+            workspaceStatusPayload.message ??
+              "Could not check whether RunbookAI is installed in your Slack workspace. Please try again.",
+          );
+          return;
+        }
+
+        // Existing installation or an email-link callback without Slack OIDC
+        // identity: resolve the user's actual RunbookAI memberships.
         const result = await resolveWorkspaces(session.access_token);
 
+        if (cancelled) return;
+
         if (result.kind === "ok") {
-          setStatus("success");
-          setMessage("Sign-in complete. Taking you to your workspace…");
-          const destination = routeForResolution(result);
-          setTimeout(() => {
-            window.location.href = destination;
-          }, 800);
+          navigate(routeForResolution(result));
           return;
         }
 
         if (result.kind === "unauthorized") {
-          setStatus("error");
-          setMessage("Your session is no longer valid. Please sign in again.");
+          fail("Your session is no longer valid. Please sign in again.");
+          return;
+        }
+
+        if (result.kind === "email_unverified") {
+          fail("Your email address must be verified before workspace access can be checked.");
           return;
         }
 
         if (result.kind === "temporary" || result.kind === "network") {
-          setStatus("error");
-          setMessage("Failed to verify workspace. Please try again.");
+          fail("Failed to verify your workspace. Please try again.");
           return;
         }
 
-        setStatus("error");
-        setMessage(
+        fail(
           result.kind === "configuration"
             ? "Workspace configuration issue — contact administrator."
-            : "Failed to resolve workspaces. Please try again."
+            : "Failed to resolve workspaces. Please try again.",
         );
-      } catch (err) {
-        console.error("Callback error:", err);
-        setStatus("error");
-        setMessage("An unexpected error occurred. Please try again.");
+      } catch (error) {
+        console.error("Slack authentication callback failed:", error);
+        fail("An unexpected error occurred while completing sign-in. Please try again.");
       }
     };
 
-    handleCallback();
-  }, []);
+    void handleCallback();
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
   return (
     <div className="h-screen w-full flex items-center justify-center bg-light-surface dark:bg-dark-surface">
