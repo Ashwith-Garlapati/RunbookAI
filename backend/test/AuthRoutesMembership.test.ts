@@ -90,6 +90,25 @@ vi.mock("../models/WorkspaceMembership.model.js", () => ({
   },
 }));
 
+vi.mock("../models/WorkspaceInvitation.model.js", () => ({
+  WorkspaceInvitationModel: {
+    findOne: mockInvitationModelFindOne,
+  },
+}));
+
+vi.mock("../infrastructure/MongoWorkspaceInvitationRepository.js", () => ({
+  MongoWorkspaceInvitationRepository: class {
+    createForMember = mockInvitationCreate;
+    listForMember = mockInvitationList;
+    revokeForMember = mockInvitationRevoke;
+    accept = mockInvitationAccept;
+  },
+}));
+
+vi.mock("../integrations/workspaceInvitationEmail.js", () => ({
+  sendWorkspaceInvitationEmail: vi.fn().mockResolvedValue(false),
+}));
+
 vi.mock("../models/SlackUserWorkspaceMembership.model.js", () => ({
   default: {
     findOne: mockMembershipFindOne,
