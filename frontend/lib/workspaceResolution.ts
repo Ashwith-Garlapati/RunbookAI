@@ -100,8 +100,8 @@ export async function resolveWorkspaces(accessToken: string): Promise<WorkspaceR
 }
 
 /**
- * Map a successful resolution to the destination route, reusing the existing
- * workspace-selector / connect-workspace navigation logic.
+ * Map a successful resolution to the destination route, including first-time
+ * organization onboarding before Slack installation.
  */
 export function routeForResolution(result: Extract<WorkspaceResolutionResult, { kind: "ok" }>): string {
   if (result.workspaces.length === 0) {
