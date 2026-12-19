@@ -173,6 +173,7 @@ const connectDB = async () => {
   type WorkspaceSlackInstallMetadata = {
       workspaceId: string;
       initiatedByUserId?: string;
+      expectedSlackTeamId?: string;
   };
 
   const parseWorkspaceSlackInstallMetadata = (raw: unknown): WorkspaceSlackInstallMetadata | null => {
@@ -181,9 +182,13 @@ const connectDB = async () => {
           const value = JSON.parse(raw) as Record<string, unknown>;
           if (typeof value.workspaceId !== "string" || value.workspaceId.trim().length === 0) return null;
           if (value.initiatedByUserId !== undefined && typeof value.initiatedByUserId !== "string") return null;
+          if (value.expectedSlackTeamId !== undefined && typeof value.expectedSlackTeamId !== "string") return null;
           return {
               workspaceId: value.workspaceId,
               ...(typeof value.initiatedByUserId === "string" ? { initiatedByUserId: value.initiatedByUserId } : {}),
+              ...(typeof value.expectedSlackTeamId === "string" && value.expectedSlackTeamId.trim().length > 0
+                  ? { expectedSlackTeamId: value.expectedSlackTeamId }
+                  : {}),
           };
       } catch {
           return null;
@@ -231,6 +236,7 @@ const connectDB = async () => {
             kind: "oauth_state",
             workspaceId: metadata.workspaceId,
             initiatedByUserId: metadata.initiatedByUserId,
+            ...(metadata.expectedSlackTeamId ? { expectedSlackTeamId: metadata.expectedSlackTeamId } : {}),
             installOptions: installOptions as unknown as Record<string, unknown>,
             expiresAt: new Date(now.getTime() + 10 * 60 * 1000),
           });
@@ -263,6 +269,12 @@ const connectDB = async () => {
           };
 
           if (!metadata?.initiatedByUserId || !teamId) return reject(metadata?.workspaceId ?? null);
+
+          // Slack's team parameter is a hint, not a guarantee. The actual team
+          // returned by oauth.v2.access must match the authenticated OIDC team.
+          if (metadata.expectedSlackTeamId && metadata.expectedSlackTeamId !== teamId) {
+            return reject(metadata.workspaceId);
+          }
 
           const [workspace, membership, teamInstallation, workspaceInstallation] = await Promise.all([
             WorkspaceModel.findOne({
@@ -312,6 +324,9 @@ const connectDB = async () => {
             }
 
             const metadata = parseWorkspaceSlackInstallMetadata(installation.metadata);
+            if (metadata?.expectedSlackTeamId && metadata.expectedSlackTeamId !== teamId) {
+                throw new Error("Slack authorized a different workspace than the authenticated Slack account");
+            }
             const existing = await InstallationModel.findOne({ teamId }).lean();
             const workspaceId = metadata?.workspaceId ?? existing?.workspaceId;
 
@@ -425,9 +440,11 @@ expressReceiver.router.get("/slack/install/workspace/:token", async (req, res) =
 
         await expressReceiver.installer.handleInstallPath(req, res, undefined, {
             scopes: slackBotScopes,
+            ...(launch.expectedSlackTeamId ? { teamId: launch.expectedSlackTeamId } : {}),
             metadata: JSON.stringify({
                 workspaceId: launch.workspaceId,
                 initiatedByUserId: launch.initiatedByUserId,
+                ...(launch.expectedSlackTeamId ? { expectedSlackTeamId: launch.expectedSlackTeamId } : {}),
             }),
             redirectUri: slackRedirectUri,
         });
@@ -723,13 +740,14 @@ const start = async () => {
 
     // Public auth surface — verifies Supabase JWTs per-request (no gateway middleware)
     app.use("/api/auth", createAuthRouter({
-      createSlackInstallLaunchUrl: async ({ workspaceId, initiatedByUserId }) => {
+      createSlackInstallLaunchUrl: async ({ workspaceId, initiatedByUserId, expectedSlackTeamId }) => {
         const token = randomBytes(32).toString("hex");
         await SlackOAuthStateModel.create({
           token,
           kind: "install_launch",
           workspaceId,
           initiatedByUserId,
+          ...(expectedSlackTeamId ? { expectedSlackTeamId } : {}),
           expiresAt: new Date(Date.now() + 10 * 60 * 1000),
         });
 
