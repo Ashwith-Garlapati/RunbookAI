@@ -212,7 +212,7 @@ export default function ConnectWorkspacePage() {
                 <div className="flex items-start gap-3 p-4 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low text-left">
                   <span className="material-symbols-outlined text-[22px] text-light-primary dark:text-dark-primary shrink-0" aria-hidden="true">admin_panel_settings</span>
                   <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Slack requires a workspace administrator to approve app installation. Only a RunbookAI workspace Owner or Admin can start this connection.
+                    Your Slack workspace may require an administrator to approve app installation. If Slack blocks you, ask a Slack admin to approve RunbookAI. Only a RunbookAI workspace Owner or Admin can start this connection.
                   </p>
                 </div>
 
