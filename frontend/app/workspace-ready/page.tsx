@@ -117,7 +117,7 @@ export default function WorkspaceReadyPage() {
                 <span aria-hidden="true" className="material-symbols-outlined text-[18px]">open_in_new</span>
               </a>
             )}
-            {!joined && workspaceId && (workspace?.workspaceRole === "owner" || workspace?.workspaceRole === "admin") && (
+            {workspaceId && (workspace?.workspaceRole === "owner" || workspace?.workspaceRole === "admin") && (
               <a
                 href={`/invite-team?workspaceId=${encodeURIComponent(workspaceId)}`}
                 className="font-label text-label-md text-light-primary dark:text-dark-primary underline underline-offset-2"
