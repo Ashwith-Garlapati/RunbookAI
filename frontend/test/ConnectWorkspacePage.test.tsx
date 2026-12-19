@@ -101,13 +101,16 @@ describe("ConnectWorkspacePage", () => {
       workspaceId: "workspace-123",
       workspaceName: "Acme Engineering",
       slackConnected: false,
-      slackTeamName: null,
+      slackTeamId: "T123",
+      slackTeamName: "Acme Slack",
+      slackAppInstalled: false,
+      slackInstallationConflict: false,
     }));
 
     render(<ConnectWorkspacePage />);
 
-    expect(await screen.findByRole("button", { name: /connect slack/i })).toBeInTheDocument();
-    expect(screen.getByText(/Slack connection is required/i)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /install runbookai in acme slack/i })).toBeInTheDocument();
+    expect(screen.getByText(/Slack app installation is required/i)).toBeInTheDocument();
   });
 
   it("continues to team invitations after the backend confirms Slack is connected", async () => {
@@ -132,6 +135,8 @@ describe("ConnectWorkspacePage", () => {
       workspaceName: "Acme Engineering",
       slackConnected: false,
       slackTeamName: null,
+      slackAppInstalled: false,
+      slackInstallationConflict: false,
     }));
 
     render(<ConnectWorkspacePage />);
@@ -140,6 +145,25 @@ describe("ConnectWorkspacePage", () => {
     expect(screen.queryByRole("button", { name: /skip slack/i })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /continue to team roles/i })).toBeDisabled();
     expect(mockRouterPush).not.toHaveBeenCalled();
+  });
+
+
+  it("blocks installation when the authenticated Slack team is linked to another RunbookAI workspace", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, {
+      workspaceId: "workspace-123",
+      workspaceName: "Acme Engineering",
+      slackConnected: false,
+      slackTeamId: "T123",
+      slackTeamName: "Acme Slack",
+      slackAppInstalled: true,
+      slackInstallationConflict: true,
+    }));
+
+    render(<ConnectWorkspacePage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/already linked to a different RunbookAI workspace/i);
+    expect(screen.queryByRole("button", { name: /connect slack/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /continue to team roles/i })).toBeDisabled();
   });
 
   it("returns to sign in when the status endpoint rejects the session", async () => {
