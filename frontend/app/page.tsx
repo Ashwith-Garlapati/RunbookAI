@@ -15,6 +15,7 @@ export default function AuthPage() {
   const [email, setEmail] = useState("");
   const [emailError, setEmailError] = useState("");
   const [isEmailChecking, setIsEmailChecking] = useState(false);
+  const [loadingSso, setLoadingSso] = useState(false);
 
   // Supabase client (created after mount, browser-only)
   const [supabase, setSupabase] = useState<SupabaseClient | null>(null);
@@ -76,6 +77,15 @@ export default function AuthPage() {
     } finally {
       setIsEmailChecking(false);
     }
+  };
+
+  // Handle SSO callback
+  const handleSsoClick = () => {
+    setLoadingSso(true);
+    setTimeout(() => {
+      setLoadingSso(false);
+      showInfo("Enterprise SAML / OIDC single sign-on will be available when RunbookAI authentication is connected.", "domain_verification");
+    }, 220);
   };
 
   const handleLegalClick = (docName: string) => {
@@ -143,6 +153,28 @@ export default function AuthPage() {
           </div>
         )}
 
+        {/* Authentication providers (Slack is intentionally connected later in onboarding) */}
+        <section aria-label="Authentication providers" className="flex flex-col gap-gutter-sm flex-shrink-0">
+          {/* Microsoft - Coming Soon (Disabled) */}
+          <button
+            type="button"
+            data-provider="Microsoft"
+            disabled
+            className="min-w-0 inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container cursor-not-allowed"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
+              <rect x="2" y="2" width="9.5" height="9.5" fill="#F25022" />
+              <rect x="12.5" y="2" width="9.5" height="9.5" fill="#7FBA00" />
+              <rect x="2" y="12.5" width="9.5" height="9.5" fill="#00A4EF" />
+              <rect x="12.5" y="12.5" width="9.5" height="9.5" fill="#FFB900" />
+            </svg>
+            <span className="font-label text-label-lg whitespace-nowrap">Continue with Microsoft</span>
+            <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-label text-light-on-surface-variant dark:text-dark-on-surface-variant bg-light-outline-variant/50 dark:bg-dark-outline-variant/50" aria-label="Coming soon">
+              Coming soon
+            </span>
+          </button>
+        </section>
+
         {/* Divider */}
         <div className="flex items-center gap-3 flex-shrink-0" aria-hidden="true">
           <div className="h-px flex-1 bg-light-outline-variant dark:bg-dark-outline-variant" />
@@ -197,6 +229,21 @@ export default function AuthPage() {
             </span>
           </button>
         </form>
+
+
+        {/* Secondary Company SSO Option */}
+        <button
+          id="company-sso-btn"
+          type="button"
+          onClick={handleSsoClick}
+          disabled={loadingSso}
+          className="w-full inline-flex items-center justify-center gap-2 px-gutter-md py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-colors duration-state-change ease-state-change disabled:opacity-70 flex-shrink-0"
+        >
+          <span className="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">
+            domain_verification
+          </span>
+          <span className="font-label text-label-lg">Continue with company SSO</span>
+        </button>
 
         {/* Footer */}
         <footer className="w-full max-w-[448px] mx-auto pt-gutter-md border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-1.5 text-center sm:text-left flex-shrink-0">
