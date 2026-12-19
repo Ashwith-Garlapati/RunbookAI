@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AuthShell, useAuthTheme } from "@/components/AuthShell";
+import { WorkspaceOnboardingShell } from "@/components/WorkspaceOnboardingShell";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import { getBackendUrl } from "@/lib/workspaceResolution";
 
@@ -15,9 +15,19 @@ interface WorkspaceIntegrationStatus {
   slackTeamName: string | null;
 }
 
+function SlackMark() {
+  return (
+    <svg aria-hidden="true" height="24" viewBox="0 0 24 24" width="24">
+      <path d="M5.04 15.14a2.52 2.52 0 11-2.52-2.52h2.52v2.52zm1.27 0a2.52 2.52 0 115.04 0v6.32a2.52 2.52 0 11-5.04 0v-6.32z" fill="#E01E5A" />
+      <path d="M8.83 5.04a2.52 2.52 0 112.52-2.52v2.52H8.83zm0 1.27a2.52 2.52 0 110 5.04H2.52a2.52 2.52 0 110-5.04h6.31z" fill="#36C5F0" />
+      <path d="M18.96 8.83a2.52 2.52 0 112.52 2.52h-2.52V8.83zm-1.27 0a2.52 2.52 0 11-5.04 0V2.52a2.52 2.52 0 115.04 0v6.31z" fill="#2EB67D" />
+      <path d="M15.17 18.96a2.52 2.52 0 11-2.52 2.52v-2.52h2.52zm0-1.27a2.52 2.52 0 110-5.04h6.31a2.52 2.52 0 110 5.04h-6.31z" fill="#ECB22E" />
+    </svg>
+  );
+}
+
 export default function ConnectWorkspacePage() {
   const router = useRouter();
-  const { mounted, theme, toggleTheme } = useAuthTheme();
 
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
@@ -106,12 +116,12 @@ export default function ConnectWorkspacePage() {
   }, [router]);
 
   const continueToTeamInvitations = useCallback(() => {
-    if (!workspaceId) return;
+    if (!workspaceId || !slackConnected || loading || installing) return;
     router.push(`${TEAM_INVITATION_PATH}?workspaceId=${encodeURIComponent(workspaceId)}`);
-  }, [router, workspaceId]);
+  }, [installing, loading, router, slackConnected, workspaceId]);
 
   const handleInstallSlack = useCallback(async () => {
-    if (!accessToken || !workspaceId || installing) return;
+    if (!accessToken || !workspaceId || installing || slackConnected) return;
 
     setInstalling(true);
     setError(null);
@@ -140,8 +150,6 @@ export default function ConnectWorkspacePage() {
       }
 
       if (response.status === 409) {
-        // Another tab may have completed the installation. Reload server state
-        // rather than trusting the response body to claim that Slack is linked.
         window.location.reload();
         return;
       }
@@ -163,36 +171,29 @@ export default function ConnectWorkspacePage() {
       setError("Unable to start Slack installation. Check your connection and try again.");
       setInstalling(false);
     }
-  }, [accessToken, installing, router, workspaceId]);
-
-  if (!mounted) return null;
+  }, [accessToken, installing, router, slackConnected, workspaceId]);
 
   return (
-    <AuthShell theme={theme} onToggleTheme={toggleTheme}>
-      <div className="w-full max-w-[448px] mx-auto flex-1 flex flex-col justify-center py-gutter-md gap-gutter-lg overflow-y-auto overflow-x-hidden pr-2">
+    <WorkspaceOnboardingShell currentStep={3}>
+      <div className="anim-enter w-full max-w-[600px] flex flex-col gap-gutter-xl">
+        <div className="flex md:hidden items-center justify-between gap-2 pb-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant">
+          <span className="font-label text-label-md text-light-primary dark:text-dark-primary">Step 3 of 6</span>
+          <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">Connect Slack</span>
+        </div>
+
         <div className="flex flex-col gap-gutter-sm">
-          <div className="flex items-center gap-2">
-            <span className="font-label text-label-sm tracking-[0.14em] uppercase text-light-primary dark:text-dark-primary">
-              Workspace setup
-            </span>
-            <span className="h-px flex-1 bg-light-outline-variant dark:bg-dark-outline-variant" />
-            <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              03 / 06
+          <div className="inline-flex items-center gap-2.5">
+            <SlackMark />
+            <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Required Integration
             </span>
           </div>
-
-          <div className="h-1.5 rounded-full overflow-hidden bg-light-surface-container-high dark:bg-dark-surface-container-high">
-            <div className="h-full w-1/2 rounded-full bg-light-primary dark:bg-dark-primary" />
-          </div>
-
-          <header className="flex flex-col gap-2 pt-2">
-            <h1 className="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface text-balance">
-              Connect Slack
-            </h1>
-            <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty">
-              Connect Slack to {workspaceName ?? "your RunbookAI workspace"} so RunbookAI can receive incident signals and coordinate incident response. Workspace setup cannot continue until a Slack workspace is connected.
-            </p>
-          </header>
+          <h1 className="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface text-balance">
+            Bring incident response into Slack.
+          </h1>
+          <p className="font-body text-body-md sm:text-body-lg text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty">
+            Connect Slack to {workspaceName ?? "your RunbookAI workspace"} to coordinate incident response and collaborate with your engineering team. RunbookAI can create dedicated incident channels, sync timeline updates, and surface investigation context.
+          </p>
         </div>
 
         {loading ? (
@@ -200,44 +201,73 @@ export default function ConnectWorkspacePage() {
             <span className="w-7 h-7 rounded-full border-2 border-light-primary dark:border-dark-primary border-t-transparent anim-spin" aria-hidden="true" />
           </div>
         ) : (
-          <div className="flex flex-col gap-gutter-md">
-            {slackConnected ? (
-              <div role="status" aria-live="polite" className="flex flex-col gap-3 p-4 rounded-md border border-light-primary/30 dark:border-dark-primary/30 bg-light-primary/5 dark:bg-dark-primary/5">
+          <>
+            {!slackConnected && (
+              <div
+                role="note"
+                className="flex items-start gap-gutter-sm p-3.5 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface"
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0 mt-0.5">info</span>
+                <span className="font-body text-body-sm flex-1">
+                  Slack connection is required to finish workspace setup. If your organization restricts app installations, a Slack administrator must approve RunbookAI before you can continue.
+                </span>
+              </div>
+            )}
+
+            <div className="rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low overflow-hidden">
+              <div className="flex items-center justify-between px-gutter-md py-2.5 border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container">
+                <span className="font-title text-body-md font-semibold text-light-on-surface dark:text-dark-on-surface truncate">
+                  # inc-482-checkout-latency
+                </span>
+                <span className="font-label text-label-md px-2 py-0.5 rounded bg-light-primary-container dark:bg-dark-primary-container text-light-on-primary-container dark:text-dark-on-primary-container shrink-0">
+                  SEV-2
+                </span>
+              </div>
+              <div className="p-gutter-md flex flex-col gap-gutter-md">
+                <div className="flex items-start gap-3">
+                  <div className="w-8 h-8 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary flex items-center justify-center shrink-0 font-headline text-label-md">
+                    RB
+                  </div>
+                  <div className="flex-1 min-w-0 flex flex-col gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">RunbookAI</span>
+                      <span className="font-label text-label-md px-1.5 py-0.5 rounded bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant">APP</span>
+                      <span className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">14:02</span>
+                    </div>
+                    <p className="font-body text-body-md text-light-on-surface dark:text-dark-on-surface">
+                      <strong>Checkout API p99 Latency Elevated</strong> — investigation channel opened.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm p-3 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">Incident Commander</span>
+                        <span className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">Maya Lin</span>
+                      </div>
+                      <div className="flex flex-col gap-0.5">
+                        <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">Assigned Responders</span>
+                        <span className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">Devon Patel, Sam Rivera</span>
+                      </div>
+                    </div>
+                    <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      Latest update (14:06): Correlated connection pool saturation on <code className="font-mono">pg-primary</code> following deploy <code className="font-mono">sha:9f3a2c</code>.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {slackConnected && (
+              <div role="status" aria-live="polite" className="flex flex-col gap-2 p-3.5 rounded-md border border-status-resolved/30 bg-light-surface-container-low dark:bg-dark-surface-container">
                 <div className="flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[20px] text-light-primary dark:text-dark-primary" aria-hidden="true">check_circle</span>
+                  <span className="material-symbols-outlined text-[18px] text-status-resolved" aria-hidden="true">check_circle</span>
                   <span className="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">Slack connected</span>
                 </div>
                 <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  {slackTeamName ? `RunbookAI is now connected to ${slackTeamName}.` : "RunbookAI is now connected to your Slack workspace."}
-                </p>
-                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Your workspace connection is saved. Continue to invite teammates and assign their RunbookAI roles.
+                  {slackTeamName
+                    ? `RunbookAI is connected to ${slackTeamName}.`
+                    : "RunbookAI is connected to your Slack workspace."}
+                  {workspaceName ? ` ${workspaceName} is ready for team role setup.` : ""}
                 </p>
               </div>
-            ) : (
-              <>
-                <div className="flex items-start gap-3 p-4 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low text-left">
-                  <span className="material-symbols-outlined text-[22px] text-light-primary dark:text-dark-primary shrink-0" aria-hidden="true">admin_panel_settings</span>
-                  <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Your Slack workspace may require an administrator to approve app installation. If Slack blocks you, ask a Slack admin to approve RunbookAI. Only a RunbookAI workspace Owner or Admin can start this connection. Connecting Slack is required before you can continue workspace setup.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleInstallSlack}
-                  disabled={installing || !accessToken || !workspaceId}
-                  className="w-full inline-flex items-center justify-center gap-2 px-gutter-lg py-3 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:opacity-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary disabled:opacity-60 transition-opacity"
-                >
-                  {installing && (
-                    <span className="w-4 h-4 rounded-full border-2 border-light-on-primary dark:border-dark-on-primary border-t-transparent anim-spin" aria-hidden="true" />
-                  )}
-                  <span className="font-label text-label-lg">
-                    {installing ? "Opening Slack…" : "Install RunbookAI for Slack"}
-                  </span>
-                  {!installing && <span className="material-symbols-outlined text-[18px]" aria-hidden="true">open_in_new</span>}
-                </button>
-              </>
             )}
 
             {error && (
@@ -247,20 +277,56 @@ export default function ConnectWorkspacePage() {
               </div>
             )}
 
-            {slackConnected ? (
-              <button
-                type="button"
-                onClick={continueToTeamInvitations}
-                disabled={!workspaceId}
-                className="w-full inline-flex items-center justify-center gap-2 px-gutter-lg py-3 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:opacity-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary disabled:opacity-60 transition-opacity"
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-gutter-sm">
+              {!slackConnected && (
+                <button
+                  id="connect-slack-btn"
+                  type="button"
+                  onClick={handleInstallSlack}
+                  disabled={installing || !accessToken || !workspaceId}
+                  className="w-full inline-flex flex-1 items-center justify-center gap-2 px-gutter-lg py-2.5 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:opacity-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary transition-opacity duration-state-change disabled:opacity-60"
+                >
+                  {installing && <span className="w-4 h-4 rounded-full border-2 border-light-on-primary dark:border-dark-on-primary border-t-transparent anim-spin" aria-hidden="true" />}
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">{installing ? "hourglass_top" : "link"}</span>
+                  <span className="font-label text-label-lg">{installing ? "Opening Slack…" : "Connect Slack"}</span>
+                </button>
+              )}
+              {slackConnected && (
+                <div className="w-full inline-flex flex-1 items-center justify-center gap-2 px-gutter-lg py-2.5 rounded border border-status-resolved/30 bg-light-surface-container-low dark:bg-dark-surface-container">
+                  <span className="material-symbols-outlined text-[18px] text-status-resolved" aria-hidden="true">check_circle</span>
+                  <span className="font-label text-label-lg">Slack connected</span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-gutter-md pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant">
+              <a
+                className="inline-flex items-center justify-center gap-1.5 px-gutter-md py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container transition-colors duration-state-change"
+                href="/organization-details"
               >
-                <span className="font-label text-label-lg">Continue to invite teammates</span>
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>
-              </button>
-)
-          </div>
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">arrow_back</span>
+                <span className="font-label text-label-lg">Back</span>
+              </a>
+              <div className="flex flex-col items-end gap-1">
+                <button
+                  type="button"
+                  onClick={continueToTeamInvitations}
+                  disabled={!slackConnected || !workspaceId || loading || installing}
+                  className="inline-flex items-center justify-center gap-1.5 px-gutter-md py-2.5 rounded text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container transition-colors duration-state-change disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <span className="font-label text-label-lg">Continue to team roles</span>
+                  <span aria-hidden="true" className="material-symbols-outlined text-[18px]">arrow_forward</span>
+                </button>
+                {!slackConnected && (
+                  <span className="font-body text-body-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    Connect Slack to unlock the next step.
+                  </span>
+                )}
+              </div>
+            </div>
+          </>
         )}
       </div>
-    </AuthShell>
+    </WorkspaceOnboardingShell>
   );
 }
