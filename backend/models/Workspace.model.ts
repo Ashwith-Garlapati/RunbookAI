@@ -1,4 +1,4 @@
-import mongoose, { Schema, type Document } from "mongoose";
+import mongoose, { Schema } from "mongoose";
 import { randomUUID } from "node:crypto";
 
 import type { WorkspaceOrganizationDetails } from "../domains/workspace/WorkspaceTypes.js";
@@ -6,7 +6,8 @@ import { WorkspaceStatus } from "../domains/workspace/WorkspaceRoles.js";
 
 export type { WorkspaceOrganizationDetails } from "../domains/workspace/WorkspaceTypes.js";
 
-export interface IWorkspace extends Document {
+export interface IWorkspace {
+  _id: string;
   name: string;
   slug: string;
   organizationDetails: WorkspaceOrganizationDetails;
