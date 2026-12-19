@@ -286,7 +286,7 @@ export default function ConnectWorkspacePage() {
             </div>
 
             {slackConnected && (
-              <div role="status" aria-live="polite" className="flex flex-col gap-2 p-3.5 rounded-md border border-status-resolved/30 bg-light-surface-container-low dark:bg-dark-surface-container">
+              <div role="status" aria-label="Slack connection status" aria-live="polite" className="flex flex-col gap-2 p-3.5 rounded-md border border-status-resolved/30 bg-light-surface-container-low dark:bg-dark-surface-container">
                 <div className="flex items-center gap-2">
                   <span className="material-symbols-outlined text-[18px] text-status-resolved" aria-hidden="true">check_circle</span>
                   <span className="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">Slack connected</span>
