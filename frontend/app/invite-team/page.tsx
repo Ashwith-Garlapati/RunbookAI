@@ -38,7 +38,6 @@ export default function InviteTeamPage() {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"admin" | "member">("member");
   const [latestInviteUrl, setLatestInviteUrl] = useState<string | null>(null);
-  const [latestEmailSent, setLatestEmailSent] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -138,7 +137,6 @@ export default function InviteTeamPage() {
       ]);
       setEmail("");
       setLatestInviteUrl(payload.invitationUrl ?? null);
-      setLatestEmailSent(Boolean(payload.emailSent));
       setFeedback(payload.deliveryMessage ?? (payload.emailSent ? "Invitation email sent." : "Invitation created."));
     } catch (inviteError) {
       console.error("Workspace invitation creation failed:", inviteError);
@@ -265,7 +263,10 @@ export default function InviteTeamPage() {
           {feedback && (
             <div role="status" aria-live="polite" className="rounded-md border border-light-outline-variant dark:border-dark-outline-variant p-3 flex flex-col gap-2">
               <p className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">{feedback}</p>
-              {latestInviteUrl && !latestEmailSent && (
+              {latestInviteUrl && (
+                <p className="font-body text-body-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  You can also copy this one-time link and share it directly with the invitee.
+                </p>
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     aria-label="Invitation link"
