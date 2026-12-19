@@ -187,10 +187,10 @@ export default function ConnectWorkspacePage() {
 
           <header className="flex flex-col gap-2 pt-2">
             <h1 className="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface text-balance">
-              Connect Slack (optional)
+              Connect Slack
             </h1>
             <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty">
-              Connect Slack to {workspaceName ?? "your RunbookAI workspace"} so RunbookAI can receive incident signals and coordinate incident response. You can also skip this step and connect Slack later from Workspace Integrations.
+              Connect Slack to {workspaceName ?? "your RunbookAI workspace"} so RunbookAI can receive incident signals and coordinate incident response. Workspace setup cannot continue until a Slack workspace is connected.
             </p>
           </header>
         </div>
@@ -219,7 +219,7 @@ export default function ConnectWorkspacePage() {
                 <div className="flex items-start gap-3 p-4 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low text-left">
                   <span className="material-symbols-outlined text-[22px] text-light-primary dark:text-dark-primary shrink-0" aria-hidden="true">admin_panel_settings</span>
                   <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Your Slack workspace may require an administrator to approve app installation. If Slack blocks you, ask a Slack admin to approve RunbookAI. Only a RunbookAI workspace Owner or Admin can start this connection. This step is optional; you can connect Slack later.
+                    Your Slack workspace may require an administrator to approve app installation. If Slack blocks you, ask a Slack admin to approve RunbookAI. Only a RunbookAI workspace Owner or Admin can start this connection. Connecting Slack is required before you can continue workspace setup.
                   </p>
                 </div>
 
@@ -257,17 +257,7 @@ export default function ConnectWorkspacePage() {
                 <span className="font-label text-label-lg">Continue to invite teammates</span>
                 <span className="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={continueToTeamInvitations}
-                disabled={!workspaceId || installing}
-                className="w-full inline-flex items-center justify-center gap-2 px-gutter-lg py-3 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container disabled:opacity-60 transition-colors"
-              >
-                <span className="font-label text-label-lg">Skip Slack for now</span>
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>
-              </button>
-            )}
+)
           </div>
         )}
       </div>
