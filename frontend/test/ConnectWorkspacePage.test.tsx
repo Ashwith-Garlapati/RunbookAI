@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 const { mockRouterPush, mockRouterReplace, mockAuth } = vi.hoisted(() => ({
   mockRouterPush: vi.fn(),
@@ -106,7 +107,39 @@ describe("ConnectWorkspacePage", () => {
     render(<ConnectWorkspacePage />);
 
     expect(await screen.findByRole("button", { name: /install runbookai for slack/i })).toBeInTheDocument();
-    expect(screen.getByText(/Slack requires a workspace administrator/i)).toBeInTheDocument();
+    expect(screen.getByText(/Slack workspace may require an administrator/i)).toBeInTheDocument();
+  });
+
+  it("continues to team invitations after the backend confirms Slack is connected", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, {
+      workspaceId: "workspace-123",
+      workspaceName: "Acme Engineering",
+      slackConnected: true,
+      slackTeamName: "Acme Slack",
+    }));
+
+    render(<ConnectWorkspacePage />);
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /continue to invite teammates/i }));
+
+    expect(mockRouterPush).toHaveBeenCalledWith("/invite-team?workspaceId=workspace-123");
+  });
+
+  it("allows the owner to skip the optional Slack step and continue to team invitations", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, {
+      workspaceId: "workspace-123",
+      workspaceName: "Acme Engineering",
+      slackConnected: false,
+      slackTeamName: null,
+    }));
+
+    render(<ConnectWorkspacePage />);
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /skip slack for now/i }));
+
+    expect(mockRouterPush).toHaveBeenCalledWith("/invite-team?workspaceId=workspace-123");
   });
 
   it("returns to sign in when the status endpoint rejects the session", async () => {
