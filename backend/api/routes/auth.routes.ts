@@ -11,12 +11,26 @@ import {
   WorkspaceValidationError,
 } from "../../domains/workspace/WorkspaceErrors.js";
 import { MongoWorkspaceRepository } from "../../infrastructure/MongoWorkspaceRepository.js";
+import { WorkspaceModel } from "../../models/Workspace.model.js";
+import { WorkspaceMembershipModel } from "../../models/WorkspaceMembership.model.js";
+import {
+  WorkspaceMembershipStatus,
+  WorkspaceRole,
+  WorkspaceStatus,
+} from "../../domains/workspace/WorkspaceRoles.js";
+
+interface AuthRouteDependencies {
+  createSlackInstallLaunchUrl?: (args: {
+    workspaceId: string;
+    initiatedByUserId: string;
+  }) => Promise<string>;
+}
 
 /**
  * Auth routes are PUBLIC — they verify Supabase JWTs per-request instead of
  * relying on the gateway-assertion identity middleware used by /api/incidents.
  */
-function createAuthRouter(): Router {
+function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
   const supabaseUrl = process.env.SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -568,6 +582,133 @@ function createAuthRouter(): Router {
     } catch (err) {
       console.error("select-workspace error:", err);
       return res.status(500).json({ error: "internal_error", message: "Unexpected error" });
+    }
+  });
+
+  /**
+   * POST /api/auth/workspace-integration-status
+   *
+   * Returns the Slack connection attached to a RunbookAI workspace after
+   * checking the caller's active workspace membership.
+   */
+  router.post("/workspace-integration-status", async (req, res) => {
+    try {
+      const user = await verifyUser(req);
+      if (!user) {
+        return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
+      }
+
+      const { workspaceId } = req.body as { workspaceId?: unknown };
+      if (typeof workspaceId !== "string" || workspaceId.trim().length === 0) {
+        return res.status(400).json({ error: "bad_request", message: "workspaceId is required" });
+      }
+
+      const normalizedWorkspaceId = workspaceId.trim();
+      const workspace = await WorkspaceModel.findOne({
+        _id: normalizedWorkspaceId,
+        status: WorkspaceStatus.Active,
+      }).lean();
+
+      if (!workspace) {
+        return res.status(404).json({ error: "workspace_not_found", message: "Workspace not found" });
+      }
+
+      const membership = await WorkspaceMembershipModel.findOne({
+        workspaceId: normalizedWorkspaceId,
+        userId: user.id,
+        status: WorkspaceMembershipStatus.Active,
+      }).lean();
+
+      if (!membership) {
+        return res.status(403).json({ error: "forbidden", message: "You are not a member of this workspace" });
+      }
+
+      const installation = await InstallationModel.findOne({
+        workspaceId: normalizedWorkspaceId,
+      }).lean();
+
+      return res.status(200).json({
+        workspaceId: normalizedWorkspaceId,
+        workspaceName: workspace.name,
+        slackConnected: Boolean(installation?.botToken),
+        slackTeamName: installation?.teamName ?? null,
+      });
+    } catch (err) {
+      console.error("workspace-integration-status error:", err);
+      return res.status(500).json({ error: "internal_error", message: "Unable to load workspace integration status" });
+    }
+  });
+
+  /**
+   * POST /api/auth/slack/install-launch
+   *
+   * Issues a short-lived, single-use backend URL for starting Bolt's standard
+   * Slack OAuth install path. The initiating user and workspace are derived
+   * from a verified session plus an active Owner/Admin membership check.
+   */
+  router.post("/slack/install-launch", async (req, res) => {
+    try {
+      const user = await verifyUser(req);
+      if (!user) {
+        return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
+      }
+
+      const { workspaceId } = req.body as { workspaceId?: unknown };
+      if (typeof workspaceId !== "string" || workspaceId.trim().length === 0) {
+        return res.status(400).json({ error: "bad_request", message: "workspaceId is required" });
+      }
+
+      const normalizedWorkspaceId = workspaceId.trim();
+      const workspace = await WorkspaceModel.findOne({
+        _id: normalizedWorkspaceId,
+        status: WorkspaceStatus.Active,
+      }).lean();
+
+      if (!workspace) {
+        return res.status(404).json({ error: "workspace_not_found", message: "Workspace not found" });
+      }
+
+      const membership = await WorkspaceMembershipModel.findOne({
+        workspaceId: normalizedWorkspaceId,
+        userId: user.id,
+        status: WorkspaceMembershipStatus.Active,
+        role: { $in: [WorkspaceRole.Owner, WorkspaceRole.Admin] },
+      }).lean();
+
+      if (!membership) {
+        return res.status(403).json({
+          error: "forbidden",
+          message: "Only workspace Owners and Admins can connect Slack",
+        });
+      }
+
+      const existingInstallation = await InstallationModel.findOne({
+        workspaceId: normalizedWorkspaceId,
+      }).lean();
+
+      if (existingInstallation) {
+        return res.status(409).json({
+          error: "slack_already_linked",
+          message: "This RunbookAI workspace is already linked to a Slack workspace",
+        });
+      }
+
+      if (!dependencies.createSlackInstallLaunchUrl) {
+        return res.status(503).json({
+          error: "slack_oauth_unavailable",
+          message: "Slack installation is not configured",
+        });
+      }
+
+      const installUrl = await dependencies.createSlackInstallLaunchUrl({
+        workspaceId: normalizedWorkspaceId,
+        initiatedByUserId: user.id,
+      });
+
+      return res.status(200).json({ installUrl });
+    } catch (err) {
+      console.error("slack install launch error:", err);
+      return res.status(500).json({ error: "internal_error", message: "Unable to start Slack installation" });
     }
   });
 
