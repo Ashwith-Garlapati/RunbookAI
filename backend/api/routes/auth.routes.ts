@@ -4,6 +4,13 @@ import InstallationModel from "../../models/Installation.model.js";
 import SlackUserWorkspaceMembershipModel from "../../models/SlackUserWorkspaceMembership.model.js";
 import { decryptToken } from "../../slack/tokenCrypto.js";
 import { WebClient } from "@slack/web-api";
+import { WorkspaceService } from "../../domains/workspace/WorkspaceService.js";
+import {
+  WorkspacePersistenceError,
+  WorkspaceSlugConflictError,
+  WorkspaceValidationError,
+} from "../../domains/workspace/WorkspaceErrors.js";
+import { MongoWorkspaceRepository } from "../../infrastructure/MongoWorkspaceRepository.js";
 
 /**
  * Auth routes are PUBLIC — they verify Supabase JWTs per-request instead of
@@ -24,6 +31,7 @@ function createAuthRouter(): Router {
   });
 
   const router = Router();
+  const workspaceService = new WorkspaceService(new MongoWorkspaceRepository());
 
   /** Verify a Supabase access token and return the user, or null. */
   async function verifyUser(req: Request) {
@@ -165,6 +173,82 @@ function createAuthRouter(): Router {
    */
   router.get("/health", (_req, res) => {
     res.status(200).json({ status: "ok", service: "runbookai-auth" });
+  });
+
+  /**
+   * POST /api/auth/create-workspace
+   *
+   * Creates a RunbookAI workspace for the verified Supabase user. The creator
+   * identity is always derived from the verified JWT; a client-supplied user ID
+   * is ignored. Workspace + initial OWNER membership are persisted atomically
+   * by MongoWorkspaceRepository.
+   */
+  router.post("/create-workspace", async (req, res) => {
+    const user = await verifyUser(req);
+    if (!user) {
+      return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
+    }
+
+    const body = req.body as Record<string, unknown> | undefined;
+    if (
+      !body ||
+      typeof body.name !== "string" ||
+      typeof body.slug !== "string"
+    ) {
+      return res.status(400).json({
+        error: "bad_request",
+        message: "Workspace name and URL slug are required",
+      });
+    }
+
+    const rawDetails = body.organizationDetails;
+    if (
+      rawDetails !== undefined &&
+      (rawDetails === null || typeof rawDetails !== "object" || Array.isArray(rawDetails))
+    ) {
+      return res.status(400).json({
+        error: "bad_request",
+        message: "Organization details must be an object",
+      });
+    }
+
+    const details = (rawDetails ?? {}) as Record<string, unknown>;
+    for (const field of ["website", "industry", "companySize"] as const) {
+      if (details[field] !== undefined && typeof details[field] !== "string") {
+        return res.status(400).json({
+          error: "bad_request",
+          message: `Organization detail "${field}" must be a string`,
+        });
+      }
+    }
+
+    try {
+      const workspace = await workspaceService.createWorkspace({
+        name: body.name,
+        slug: body.slug,
+        createdByUserId: user.id,
+        organizationDetails: {
+          ...(typeof details.website === "string" ? { website: details.website } : {}),
+          ...(typeof details.industry === "string" ? { industry: details.industry } : {}),
+          ...(typeof details.companySize === "string" ? { companySize: details.companySize } : {}),
+        },
+      });
+
+      return res.status(201).json({ workspace });
+    } catch (error) {
+      if (error instanceof WorkspaceValidationError) {
+        return res.status(400).json({ error: error.code, message: error.message });
+      }
+      if (error instanceof WorkspaceSlugConflictError) {
+        return res.status(409).json({ error: error.code, message: error.message });
+      }
+      if (error instanceof WorkspacePersistenceError) {
+        return res.status(503).json({ error: error.code, message: error.message });
+      }
+
+      console.error("create-workspace error:", error);
+      return res.status(500).json({ error: "internal_error", message: "Unable to create workspace" });
+    }
   });
 
   /**
