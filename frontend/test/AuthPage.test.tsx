@@ -2,7 +2,7 @@
  * Main authentication page tests.
  *
  * Covers OTP request + navigation to /verify-email, validation, and that the
- * Slack OIDC flow remains unaffected.
+ * Slack is not used for initial authentication; email OTP is the sign-in path.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -149,23 +149,12 @@ describe("AuthPage", () => {
     expect(sessionStorage.getItem(PENDING_EMAIL_KEY)).toBeNull();
   });
 
-  it("preserves the Slack OIDC flow: calls signInWithOAuth with slack_oidc and the callback redirect", async () => {
-    const user = userEvent.setup();
+  it("does not offer Slack sign-in before workspace creation", async () => {
     render(<AuthPage />);
 
-    await user.click(await screen.findByRole("button", { name: /continue with slack/i }));
-
-    await waitFor(() => {
-      expect(mockAuth.signInWithOAuth).toHaveBeenCalledWith({
-        provider: "slack_oidc",
-        options: { redirectTo: `${window.location.origin}/auth/callback` },
-      });
-    });
-
-    // Slack flow must not touch the email OTP path
-    expect(mockAuth.signInWithOtp).not.toHaveBeenCalled();
-    expect(mockRouterPush).not.toHaveBeenCalledWith("/verify-email");
-    expect(sessionStorage.getItem(PENDING_EMAIL_KEY)).toBeNull();
+    expect(screen.queryByRole("button", { name: /continue with slack/i })).not.toBeInTheDocument();
+    expect(await screen.findByLabelText(/work email/i)).toBeInTheDocument();
+    expect(mockAuth.signInWithOAuth).not.toHaveBeenCalled();
   });
 
   it("keeps the Microsoft button disabled as Coming Soon", async () => {
