@@ -7,6 +7,7 @@ const { mockAuth } = vi.hoisted(() => ({
     getSession: vi.fn(),
     signInWithOAuth: vi.fn(),
     signInWithOtp: vi.fn(),
+    verifyOtp: vi.fn(),
   },
 }));
 
@@ -32,6 +33,7 @@ describe("AcceptInvitationPage", () => {
     mockAuth.getSession.mockResolvedValue({ data: { session: null }, error: null });
     mockAuth.signInWithOAuth.mockResolvedValue({ data: {}, error: null });
     mockAuth.signInWithOtp.mockResolvedValue({ data: {}, error: null });
+    mockAuth.verifyOtp.mockResolvedValue({ data: { session: { access_token: "verified-token" } }, error: null });
     fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, {
       email: "teammate@example.com",
       role: "member",
@@ -71,18 +73,16 @@ describe("AcceptInvitationPage", () => {
     expect(decodeURIComponent(redirectTo)).toContain("/accept-invitation?token=secure-invitation-token");
   });
 
-  it("sends an email sign-in link to the invited address and preserves the invitation", async () => {
+  it("sends an email sign-in code to the invited address", async () => {
     render(<AcceptInvitationPage />);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: /continue with teammate@example.com/i }));
+    await user.click(await screen.findByRole("button", { name: /send code to teammate@example.com/i }));
 
     expect(mockAuth.signInWithOtp).toHaveBeenCalledWith(expect.objectContaining({
       email: "teammate@example.com",
-      options: expect.objectContaining({
-        emailRedirectTo: expect.stringContaining("/auth/callback?next="),
-        shouldCreateUser: true,
-      }),
+      options: expect.objectContaining({ shouldCreateUser: true }),
     }));
-    expect(await screen.findByText(/secure sign-in email has been sent/i)).toBeInTheDocument();
+    expect(await screen.findByText(/6-digit sign-in code has been sent/i)).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "6-digit verification code" })).toBeInTheDocument();
   });
 });

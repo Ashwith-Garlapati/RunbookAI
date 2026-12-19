@@ -39,6 +39,7 @@ describe("AuthCallback", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    window.history.replaceState({}, "", "/auth/callback");
     mockAuth.getSession.mockResolvedValue({
       data: { session: { access_token: "verified-supabase-token" } },
       error: null,
@@ -49,6 +50,7 @@ describe("AuthCallback", () => {
 
   afterEach(() => {
     cleanup();
+    window.history.replaceState({}, "", "/");
     vi.unstubAllGlobals();
   });
 

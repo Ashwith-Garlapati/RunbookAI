@@ -26,7 +26,9 @@ export default function AcceptInvitationPage() {
   const [loading, setLoading] = useState(true);
   const [accepting, setAccepting] = useState(false);
   const [sendingLink, setSendingLink] = useState(false);
-  const [emailLinkSent, setEmailLinkSent] = useState(false);
+  const [emailCodeSent, setEmailCodeSent] = useState(false);
+  const [emailCode, setEmailCode] = useState("");
+  const [verifyingCode, setVerifyingCode] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -111,29 +113,66 @@ export default function AcceptInvitationPage() {
     if (signInError) setError(signInError.message);
   };
 
-  const sendEmailSignInLink = async () => {
+  const sendEmailSignInCode = async () => {
     if (!invitation) return;
     setSendingLink(true);
     setError(null);
     try {
       const { error: signInError } = await getSupabaseBrowserClient().auth.signInWithOtp({
         email: invitation.email,
-        options: {
-          emailRedirectTo: buildInvitationCallbackUrl(token ?? ""),
-          shouldCreateUser: true,
-        },
+        options: { shouldCreateUser: true },
       });
       if (signInError) {
         setError(signInError.message);
         return;
       }
-      setEmailLinkSent(true);
-      setMessage(`A secure sign-in email has been sent to ${invitation.email}. Open it in this browser to accept the invitation.`);
+      setEmailCodeSent(true);
+      setMessage(`A 6-digit sign-in code has been sent to ${invitation.email}. Enter it below to accept the invitation.`);
     } catch (sendError) {
-      console.error("Invitation sign-in email failed:", sendError);
-      setError("Unable to send a sign-in email. Please try again.");
+      console.error("Invitation sign-in code request failed:", sendError);
+      setError("Unable to send a sign-in code. Please try again.");
     } finally {
       setSendingLink(false);
+    }
+  };
+
+  const verifyEmailCode = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!invitation || !token || verifyingCode) return;
+    const normalizedCode = emailCode.trim();
+    if (!/^\d{6}$/.test(normalizedCode)) {
+      setError("Enter the 6-digit code from your email.");
+      return;
+    }
+
+    setVerifyingCode(true);
+    setError(null);
+    try {
+      const { data, error: verifyError } = await getSupabaseBrowserClient().auth.verifyOtp({
+        email: invitation.email,
+        token: normalizedCode,
+        type: "email",
+      });
+      if (verifyError) {
+        setError(verifyError.message);
+        return;
+      }
+
+      let accessToken = data.session?.access_token;
+      if (!accessToken) {
+        const sessionResult = await getSupabaseBrowserClient().auth.getSession();
+        accessToken = sessionResult.data.session?.access_token;
+      }
+      if (!accessToken) {
+        setError("Your email was verified, but RunbookAI could not establish a session. Please sign in and reopen the invitation.");
+        return;
+      }
+      await accept(token, accessToken);
+    } catch (verifyError) {
+      console.error("Invitation email verification failed:", verifyError);
+      setError("Unable to verify this code. Please try again.");
+    } finally {
+      setVerifyingCode(false);
     }
   };
 
@@ -162,7 +201,7 @@ export default function AcceptInvitationPage() {
             </header>
             {message && <div role="status" className="rounded-md border border-light-outline-variant dark:border-dark-outline-variant p-3 font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">{message}</div>}
             {error && <div role="alert" className="rounded-md border border-light-error/40 dark:border-dark-error/40 bg-light-error/5 dark:bg-dark-error/5 p-3 font-body text-body-sm text-light-error dark:text-dark-error">{error}</div>}
-            {!emailLinkSent && (
+            {!emailCodeSent && (
               <div className="flex flex-col gap-3">
                 <button
                   type="button"
@@ -174,13 +213,38 @@ export default function AcceptInvitationPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={sendEmailSignInLink}
+                  onClick={sendEmailSignInCode}
                   disabled={sendingLink || accepting}
                   className="w-full px-gutter-lg py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-md disabled:opacity-50"
                 >
-                  {sendingLink ? "Sending secure sign-in email…" : `Continue with ${invitation.email}`}
+                  {sendingLink ? "Sending code…" : `Send code to ${invitation.email}`}
                 </button>
               </div>
+            )}
+            {emailCodeSent && (
+              <form onSubmit={verifyEmailCode} className="flex flex-col gap-3">
+                <label className="flex flex-col gap-1.5">
+                  <span className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">6-digit verification code</span>
+                  <input
+                    aria-label="6-digit verification code"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    required
+                    value={emailCode}
+                    onChange={(event) => setEmailCode(event.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+                    className="w-full px-3.5 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-body-md text-light-on-surface dark:text-dark-on-surface"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={verifyingCode || accepting || emailCode.length !== 6}
+                  className="w-full px-gutter-lg py-2.5 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md disabled:opacity-50"
+                >
+                  {verifyingCode ? "Verifying code…" : "Verify code and accept invitation"}
+                </button>
+              </form>
             )}
             {accepting && <p role="status" className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Accepting your invitation…</p>}
             <p className="font-body text-body-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
