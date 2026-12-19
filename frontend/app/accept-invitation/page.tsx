@@ -4,6 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import { getBackendUrl } from "@/lib/workspaceResolution";
 
+function buildInvitationCallbackUrl(token: string): string {
+  const callback = new URL("/auth/callback", window.location.origin);
+  const next = new URL("/accept-invitation", window.location.origin);
+  next.searchParams.set("token", token);
+  callback.searchParams.set("next", `${next.pathname}${next.search}`);
+  return callback.toString();
+}
+
 type InvitationPreview = {
   email: string;
   role: "admin" | "member";
@@ -95,7 +103,7 @@ export default function AcceptInvitationPage() {
   const signInWithSlack = async () => {
     if (!token) return;
     setError(null);
-    const redirectTo = window.location.href;
+    const redirectTo = buildInvitationCallbackUrl(token);
     const { error: signInError } = await getSupabaseBrowserClient().auth.signInWithOAuth({
       provider: "slack_oidc",
       options: { redirectTo },
@@ -111,7 +119,7 @@ export default function AcceptInvitationPage() {
       const { error: signInError } = await getSupabaseBrowserClient().auth.signInWithOtp({
         email: invitation.email,
         options: {
-          emailRedirectTo: window.location.href,
+          emailRedirectTo: buildInvitationCallbackUrl(token ?? ""),
           shouldCreateUser: true,
         },
       });

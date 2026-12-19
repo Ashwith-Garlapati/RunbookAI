@@ -52,6 +52,24 @@ describe("AuthCallback", () => {
     vi.unstubAllGlobals();
   });
 
+  it("returns authenticated invitees to the invitation instead of normal workspace onboarding", async () => {
+    window.history.replaceState({}, "", "/auth/callback?next=%2Faccept-invitation%3Ftoken%3Dinvite-token-value");
+    fetchMock.mockResolvedValue(jsonResponse(200, {
+      connected: false,
+      teamId: "T123",
+      teamName: "Acme Slack",
+      redirectTo: "/organization-details",
+    }));
+
+    render(<AuthCallback />);
+
+    await waitFor(() => {
+      expect(mockRouterReplace).toHaveBeenCalledWith("/accept-invitation?token=invite-token-value");
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mockResolveWorkspaces).not.toHaveBeenCalled();
+  });
+
   it("routes a first-time Slack sign-in to workspace creation when RunbookAI is not installed", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, {
       connected: false,

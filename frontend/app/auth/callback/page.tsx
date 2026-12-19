@@ -66,6 +66,26 @@ export default function AuthCallback() {
           return;
         }
 
+        // Invitation sign-in is a continuation of an existing, token-bound flow.
+        // Accept only this one known internal destination; never treat a callback
+        // query parameter as an arbitrary redirect target.
+        const requestedNext = new URLSearchParams(window.location.search).get("next");
+        if (requestedNext) {
+          try {
+            const nextUrl = new URL(requestedNext, window.location.origin);
+            if (
+              nextUrl.origin === window.location.origin &&
+              nextUrl.pathname === "/accept-invitation" &&
+              nextUrl.searchParams.has("token")
+            ) {
+              navigate(`${nextUrl.pathname}${nextUrl.search}`);
+              return;
+            }
+          } catch {
+            // Fall through to the normal verified workspace-resolution path.
+          }
+        }
+
         // The backend derives Slack team identity from the verified Supabase
         // user. Do not send a team ID from the browser.
         const workspaceStatusResponse = await fetch(
