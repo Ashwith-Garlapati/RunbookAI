@@ -807,6 +807,15 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
       if (!workspaceId || !body || typeof body.email !== "string") {
         return res.status(400).json({ error: "bad_request", message: "Workspace ID and invitee email are required" });
       }
+      if (
+        typeof user.email === "string" &&
+        user.email.trim().toLowerCase() === body.email.trim().toLowerCase()
+      ) {
+        return res.status(409).json({
+          error: "cannot_invite_self",
+          message: "You already belong to this workspace as its creator or current member",
+        });
+      }
 
       const result = await workspaceInvitationService.createInvitation({
         workspaceId,
@@ -966,6 +975,9 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
       if (!user) return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
       if (typeof user.email !== "string" || !user.email.trim()) {
         return res.status(403).json({ error: "email_required", message: "Your authenticated account does not have an email address" });
+      }
+      if (!user.email_confirmed_at) {
+        return res.status(403).json({ error: "email_unverified", message: "Verify your email address before accepting a workspace invitation" });
       }
 
       const token = (req.body as { token?: unknown } | undefined)?.token;

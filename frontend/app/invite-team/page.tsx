@@ -380,7 +380,7 @@ export default function InviteTeamPage() {
           </div>
         </footer>
         <p className="font-body text-body-xs text-light-on-surface-variant dark:text-dark-on-surface-variant text-right">
-          You can add or remove teammates later from the Team section of your workspace.
+          You can return to this page later to invite more teammates or revoke pending invitations.
         </p>
       </div>
     </WorkspaceOnboardingShell>

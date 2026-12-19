@@ -126,6 +126,7 @@ export default function AcceptInvitationPage() {
         setError(signInError.message);
         return;
       }
+      setEmailCode("");
       setEmailCodeSent(true);
       setMessage(`A 6-digit sign-in code has been sent to ${invitation.email}. Enter it below to accept the invitation.`);
     } catch (sendError) {
@@ -243,6 +244,14 @@ export default function AcceptInvitationPage() {
                   className="w-full px-gutter-lg py-2.5 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md disabled:opacity-50"
                 >
                   {verifyingCode ? "Verifying code…" : "Verify code and accept invitation"}
+                </button>
+                <button
+                  type="button"
+                  onClick={sendEmailSignInCode}
+                  disabled={sendingLink || verifyingCode}
+                  className="self-center font-label text-label-sm text-light-primary dark:text-dark-primary underline underline-offset-2 disabled:opacity-50"
+                >
+                  {sendingLink ? "Sending another code…" : "Resend code"}
                 </button>
               </form>
             )}
