@@ -1036,7 +1036,7 @@ describe("Auth Routes - Membership Resolution", () => {
       expect(mockCreateSlackInstallLaunchUrl).not.toHaveBeenCalled();
     });
 
-    it("does not bind the phase-three install to Slack claims from the sign-in session", async () => {
+    it("binds the phase-three install to the verified Slack OIDC team", async () => {
       mockInstallationFindOne.mockReturnValue(createLeanMock(null));
 
       const response = await request(app)
@@ -1048,7 +1048,27 @@ describe("Auth Routes - Membership Resolution", () => {
       expect(mockCreateSlackInstallLaunchUrl).toHaveBeenCalledWith({
         workspaceId: "workspace-123",
         initiatedByUserId: "supabase-user-123",
+        expectedSlackTeamId: "T123",
       });
+    });
+
+    it("rejects a Slack OIDC team already linked to another RunbookAI workspace", async () => {
+      mockInstallationFindOne.mockImplementation((query: any) =>
+        createLeanMock(
+          query.teamId === "T123"
+            ? mockInstallation({ workspaceId: "another-workspace" })
+            : null,
+        ),
+      );
+
+      const response = await request(app)
+        .post("/api/auth/slack/install-launch")
+        .set("Authorization", "Bearer valid-token")
+        .send({ workspaceId: "workspace-123" });
+
+      expect(response.status).toBe(409);
+      expect(response.body.error).toBe("slack_team_already_linked");
+      expect(mockCreateSlackInstallLaunchUrl).not.toHaveBeenCalled();
     });
 
     it("rejects a workspace that is already linked to Slack", async () => {

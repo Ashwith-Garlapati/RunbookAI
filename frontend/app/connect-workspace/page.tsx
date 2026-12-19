@@ -207,7 +207,7 @@ export default function ConnectWorkspacePage() {
             Bring incident response into Slack.
           </h1>
           <p className="font-body text-body-md sm:text-body-lg text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty">
-            Choose the Slack workspace your team uses for incident response and connect it to {workspaceName ?? "your RunbookAI workspace"}. RunbookAI will request the permissions it needs to create incident channels, sync timeline updates, and surface investigation context.
+            Connect the Slack workspace your team uses for incident response to {workspaceName ?? "your RunbookAI workspace"}. When you signed in with Slack, we'll use that same workspace here. RunbookAI will request the permissions it needs to create incident channels, sync timeline updates, and surface investigation context.
           </p>
         </div>
 
@@ -225,12 +225,16 @@ export default function ConnectWorkspacePage() {
                 <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0 mt-0.5">info</span>
                 <span className="font-body text-body-sm flex-1">
                   {slackTeamName
-                    ? `RunbookAI is already installed in ${slackTeamName}.`
+                    ? slackAppInstalled
+                      ? `RunbookAI is already installed in ${slackTeamName}.`
+                      : `You're signed in to ${slackTeamName}.`
                     : "Choose the Slack workspace where you want to install RunbookAI."}
                   {" "}Slack app installation is required before you can continue. If your organization restricts app installations, a Slack administrator must approve RunbookAI.
                   {slackAppInstalled
                     ? " RunbookAI is already installed there; reconnect to associate that installation with this RunbookAI workspace."
-                    : " RunbookAI is not yet installed there. Continue to Slack to approve the app."}
+                    : slackTeamName
+                      ? ` Continue to Slack to install RunbookAI in ${slackTeamName}.`
+                      : " RunbookAI is not yet installed there. Continue to Slack to approve the app."}
                 </span>
               </div>
             )}
