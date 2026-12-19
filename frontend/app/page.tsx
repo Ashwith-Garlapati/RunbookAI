@@ -15,9 +15,7 @@ export default function AuthPage() {
   const [email, setEmail] = useState("");
   const [emailError, setEmailError] = useState("");
   const [isEmailChecking, setIsEmailChecking] = useState(false);
-  const [loadingProvider, setLoadingProvider] = useState<string | null>(null);
   const [loadingSso, setLoadingSso] = useState(false);
-  const [isSigningIn, setIsSigningIn] = useState(false);
 
   // Supabase client (created after mount, browser-only)
   const [supabase, setSupabase] = useState<SupabaseClient | null>(null);
@@ -32,32 +30,6 @@ export default function AuthPage() {
 
   const showInfo = (message: string, icon = "info") => {
     setInfoBanner({ message, icon });
-  };
-
-  // Slack OAuth Sign In
-  const handleSlackSignIn = async () => {
-    if (!supabase) return;
-    setLoadingProvider("slack");
-    setIsSigningIn(true);
-    try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: "slack_oidc",
-        options: {
-          redirectTo: `${window.location.origin}/auth/callback`,
-        },
-      });
-      if (error) {
-        console.error("Slack OAuth error:", error);
-        showInfo("Unable to start Slack sign-in. Please try again.", "error");
-      }
-      // redirect happens automatically
-    } catch (err) {
-      console.error("Slack sign-in exception:", err);
-      showInfo("An error occurred. Please try again.", "error");
-    } finally {
-      setLoadingProvider(null);
-      setIsSigningIn(false);
-    }
   };
 
   // Email OTP Request — sends the code, then hands off to /verify-email
@@ -181,29 +153,6 @@ export default function AuthPage() {
           </div>
         )}
 
-        {/* Slack - Primary Auth Button */}
-        <section aria-label="Authentication providers" className="flex flex-col gap-gutter-sm flex-shrink-0">
-          <button
-            type="button"
-            id="slack-signin-btn"
-            onClick={() => handleSlackSignIn()}
-            disabled={loadingProvider !== null || isSigningIn}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-md border bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:bg-light-primary/90 dark:hover:bg-dark-primary/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary disabled:opacity-70 transition-colors duration-state-change ease-state-change"
-            aria-label="Continue with Slack"
-          >
-            {isSigningIn ? (
-              <span className="w-4 h-4 rounded-full border-2 border-light-on-primary dark:border-dark-on-primary border-t-transparent dark:border-t-transparent anim-spin" aria-hidden="true" />
-            ) : (
-              <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
-                <path fill="#E01E5A" d="M5.04 15.14a2.52 2.52 0 11-2.52-2.52h2.52v2.52zm1.27 0a2.52 2.52 0 115.04 0v6.32a2.52 2.52 0 11-5.04 0v-6.32z" />
-                <path fill="#36C5F0" d="M8.83 5.04a2.52 2.52 0 112.52-2.52v2.52H8.83zm0 1.27a2.52 2.52 0 110 5.04H2.52a2.52 2.52 0 110-5.04h6.31z" />
-                <path fill="#2EB67D" d="M18.96 8.83a2.52 2.52 0 112.52 2.52h-2.52V8.83zm-1.27 0a2.52 2.52 0 11-5.04 0V2.52a2.52 2.52 0 115.04 0v6.31z" />
-                <path fill="#ECB22E" d="M15.17 18.96a2.52 2.52 0 11-2.52 2.52v-2.52h2.52zm0-1.27a2.52 2.52 0 110-5.04h6.31a2.52 2.52 0 110 5.04h-6.31z" />
-              </svg>
-            )}
-            <span className="font-label text-label-lg whitespace-nowrap">Continue with Slack</span>
-          </button>
-
           {/* Microsoft - Coming Soon (Disabled) */}
           <button
             type="button"
@@ -228,7 +177,7 @@ export default function AuthPage() {
         <div className="flex items-center gap-3 flex-shrink-0" aria-hidden="true">
           <div className="h-px flex-1 bg-light-outline-variant dark:bg-dark-outline-variant" />
           <span className="font-label text-label-md tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant uppercase">
-            OR CONTINUE WITH WORK EMAIL
+            CONTINUE WITH WORK EMAIL
           </span>
           <div className="h-px flex-1 bg-light-outline-variant dark:bg-dark-outline-variant" />
         </div>
