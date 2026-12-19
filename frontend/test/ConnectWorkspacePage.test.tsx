@@ -121,7 +121,7 @@ describe("ConnectWorkspacePage", () => {
     render(<ConnectWorkspacePage />);
 
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: /continue to invite teammates/i }));
+    await user.click(await screen.findByRole("button", { name: /continue to team roles/i }));
 
     expect(mockRouterPush).toHaveBeenCalledWith("/invite-team?workspaceId=workspace-123");
   });
@@ -138,7 +138,7 @@ describe("ConnectWorkspacePage", () => {
 
     expect(await screen.findByRole("button", { name: /install runbookai for slack/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /skip slack/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /continue to invite teammates/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /continue to team roles/i })).not.toBeInTheDocument();
     expect(mockRouterPush).not.toHaveBeenCalled();
   });
 
