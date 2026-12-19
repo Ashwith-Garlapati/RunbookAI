@@ -80,7 +80,7 @@ describe("ConnectWorkspacePage", () => {
     render(<ConnectWorkspacePage />);
 
     expect(await screen.findByText("Slack connected")).toBeInTheDocument();
-    expect(screen.getByText(/RunbookAI is now connected to Acme Slack/i)).toBeInTheDocument();
+    expect(screen.getByText(/RunbookAI is connected to Acme Slack/i)).toBeInTheDocument();
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -106,8 +106,8 @@ describe("ConnectWorkspacePage", () => {
 
     render(<ConnectWorkspacePage />);
 
-    expect(await screen.findByRole("button", { name: /install runbookai for slack/i })).toBeInTheDocument();
-    expect(screen.getByText(/Slack workspace may require an administrator/i)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /connect slack/i })).toBeInTheDocument();
+    expect(screen.getByText(/Slack connection is required/i)).toBeInTheDocument();
   });
 
   it("continues to team invitations after the backend confirms Slack is connected", async () => {
@@ -136,9 +136,9 @@ describe("ConnectWorkspacePage", () => {
 
     render(<ConnectWorkspacePage />);
 
-    expect(await screen.findByRole("button", { name: /install runbookai for slack/i })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /connect slack/i })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /skip slack/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /continue to team roles/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /continue to team roles/i })).toBeDisabled();
     expect(mockRouterPush).not.toHaveBeenCalled();
   });
 
