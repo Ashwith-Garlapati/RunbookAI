@@ -54,7 +54,7 @@ describe("AcceptInvitationPage", () => {
   it("shows the invited workspace, email and assigned role", async () => {
     render(<AcceptInvitationPage />);
     expect(await screen.findByRole("heading", { name: "Join Acme Engineering" })).toBeInTheDocument();
-    expect(screen.getByText(/teammate@example.com/)).toBeInTheDocument();
+    expect(screen.getByText("teammate@example.com", { selector: "strong" })).toBeInTheDocument();
     expect(screen.getByText(/member/)).toBeInTheDocument();
   });
 

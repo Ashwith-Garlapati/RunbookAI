@@ -264,10 +264,11 @@ export default function InviteTeamPage() {
             <div role="status" aria-live="polite" className="rounded-md border border-light-outline-variant dark:border-dark-outline-variant p-3 flex flex-col gap-2">
               <p className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">{feedback}</p>
               {latestInviteUrl && (
-                <p className="font-body text-body-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  You can also copy this one-time link and share it directly with the invitee.
-                </p>
-                <div className="flex flex-col sm:flex-row gap-2">
+                <>
+                  <p className="font-body text-body-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    You can also copy this one-time link and share it directly with the invitee.
+                  </p>
+                  <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     aria-label="Invitation link"
                     readOnly
@@ -278,7 +279,8 @@ export default function InviteTeamPage() {
                   <button type="button" onClick={copyInviteLink} className="px-3 py-2 rounded border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-md">
                     {copied ? "Copied" : "Copy link"}
                   </button>
-                </div>
+                  </div>
+                </>
               )}
             </div>
           )}
