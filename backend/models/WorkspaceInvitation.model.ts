@@ -1,4 +1,4 @@
-import mongoose, { Schema, type Document } from "mongoose";
+import mongoose, { Schema } from "mongoose";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -9,7 +9,8 @@ import {
 
 export type WorkspaceInvitationRole = WorkspaceRole.Admin | WorkspaceRole.Member;
 
-export interface IWorkspaceInvitation extends Document {
+export interface IWorkspaceInvitation {
+  _id: string;
   workspaceId: string;
   email: string;
   normalizedEmail: string;
