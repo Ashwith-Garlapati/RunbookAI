@@ -79,6 +79,13 @@ import SlackUserWorkspaceMembershipModel from "./models/SlackUserWorkspaceMember
 import { WorkspaceModel } from "./models/Workspace.model.js";
 import { WorkspaceMembershipModel } from "./models/WorkspaceMembership.model.js";
 import { WorkspaceInvitationModel } from "./models/WorkspaceInvitation.model.js";
+import { SlackOAuthStateModel } from "./models/SlackOAuthState.model.js";
+import {
+    WorkspaceMembershipStatus,
+    WorkspaceRole,
+    WorkspaceStatus,
+} from "./domains/workspace/WorkspaceRoles.js";
+import { randomBytes } from "node:crypto";
 
 dotenv.config();
 
@@ -139,6 +146,55 @@ const connectDB = async () => {
   const slackClientId = process.env.SLACK_CLIENT_ID!;
   const slackClientSecret = process.env.SLACK_CLIENT_SECRET!;
   const slackRedirectUri = process.env.SLACK_REDIRECT_URI!;
+  const frontendBaseUrl = process.env.FRONTEND_URL || "http://localhost:3000";
+  const backendPublicUrl = process.env.BACKEND_PUBLIC_URL || new URL(slackRedirectUri).origin;
+
+  const slackBotScopes = [
+      "channels:history",
+      "channels:read",
+      "channels:manage",
+      "groups:history",
+      "groups:read",
+      "chat:write",
+      "im:write",
+      "users:read",
+      "pins:write",
+      "commands",
+      "app_mentions:read",
+      "users:read.email",
+  ];
+
+  type WorkspaceSlackInstallMetadata = {
+      workspaceId: string;
+      initiatedByUserId?: string;
+  };
+
+  const parseWorkspaceSlackInstallMetadata = (raw: unknown): WorkspaceSlackInstallMetadata | null => {
+      if (typeof raw !== "string" || raw.length === 0) return null;
+      try {
+          const value = JSON.parse(raw) as Record<string, unknown>;
+          if (typeof value.workspaceId !== "string" || value.workspaceId.trim().length === 0) return null;
+          if (value.initiatedByUserId !== undefined && typeof value.initiatedByUserId !== "string") return null;
+          return {
+              workspaceId: value.workspaceId,
+              ...(typeof value.initiatedByUserId === "string" ? { initiatedByUserId: value.initiatedByUserId } : {}),
+          };
+      } catch {
+          return null;
+      }
+  };
+
+  const redirectSlackSetup = (
+      response: import("node:http").ServerResponse,
+      workspaceId: string | null,
+      result: "connected" | "failed",
+  ) => {
+      const destination = new URL("/connect-workspace", frontendBaseUrl);
+      if (workspaceId) destination.searchParams.set("workspaceId", workspaceId);
+      destination.searchParams.set("slackConnection", result);
+      response.writeHead(302, { Location: destination.toString() });
+      response.end();
+  };
 
   const expressReceiver = new ExpressReceiver({
     signingSecret: slackSigningSecret,
@@ -147,22 +203,99 @@ const connectDB = async () => {
     stateSecret: process.env.SLACK_STATE_SECRET || 'runbookai-state-secret',
     redirectUri: slackRedirectUri,
     installerOptions: {
-      redirectUriPath: '/slack/oauth_redirect',
+      redirectUriPath: "/slack/oauth_redirect",
+      stateStore: {
+        // Both launch tokens and OAuth state are opaque, short-lived, and
+        // single-use. Bolt also sets a cookie so the callback must return to
+        // the same browser that initiated the Slack authorization.
+        generateStateParam: async (installOptions, now) => {
+          const metadata = parseWorkspaceSlackInstallMetadata(installOptions.metadata);
+          if (!metadata?.initiatedByUserId) {
+            throw new Error("Slack OAuth must be initiated by an authenticated workspace Owner or Admin");
+          }
+
+          const state = randomBytes(32).toString("hex");
+          await SlackOAuthStateModel.create({
+            token: state,
+            kind: "oauth_state",
+            workspaceId: metadata.workspaceId,
+            initiatedByUserId: metadata.initiatedByUserId,
+            installOptions: installOptions as unknown as Record<string, unknown>,
+            expiresAt: new Date(now.getTime() + 10 * 60 * 1000),
+          });
+          return state;
+        },
+        verifyStateParam: async (now, state) => {
+          const record = await SlackOAuthStateModel.findOneAndDelete({
+            token: state,
+            kind: "oauth_state",
+            expiresAt: { $gt: now },
+          }).lean().exec();
+
+          if (!record?.installOptions) {
+            throw new Error("Slack OAuth state is invalid, expired, or already used");
+          }
+
+          return record.installOptions as {
+            scopes: string[] | string;
+            metadata?: string;
+            redirectUri?: string;
+            userScopes?: string[] | string;
+          };
+        },
+      },
+      callbackOptions: {
+        // Runs after Slack confirms the install but before the bot token is
+        // persisted. Revalidate the original actor and one-to-one association.
+        afterInstallation: async (installation, installOptions, _request, response) => {
+          const metadata = parseWorkspaceSlackInstallMetadata(installOptions.metadata);
+          const teamId = installation.team?.id;
+
+          const reject = (workspaceId: string | null) => {
+            redirectSlackSetup(response, workspaceId, "failed");
+            return false;
+          };
+
+          if (!metadata?.initiatedByUserId || !teamId) return reject(metadata?.workspaceId ?? null);
+
+          const [workspace, membership, teamInstallation, workspaceInstallation] = await Promise.all([
+            WorkspaceModel.findOne({
+              _id: metadata.workspaceId,
+              status: WorkspaceStatus.Active,
+            }).lean(),
+            WorkspaceMembershipModel.findOne({
+              workspaceId: metadata.workspaceId,
+              userId: metadata.initiatedByUserId,
+              status: WorkspaceMembershipStatus.Active,
+              role: { $in: [WorkspaceRole.Owner, WorkspaceRole.Admin] },
+            }).lean(),
+            InstallationModel.findOne({ teamId }).lean(),
+            InstallationModel.findOne({ workspaceId: metadata.workspaceId }).lean(),
+          ]);
+
+          if (!workspace || !membership) return reject(metadata.workspaceId);
+
+          if (teamInstallation?.workspaceId && teamInstallation.workspaceId !== metadata.workspaceId) {
+            return reject(metadata.workspaceId);
+          }
+
+          if (workspaceInstallation?.teamId && workspaceInstallation.teamId !== teamId) {
+            return reject(metadata.workspaceId);
+          }
+
+          return true;
+        },
+        success: (_installation, installOptions, _request, response) => {
+          const metadata = parseWorkspaceSlackInstallMetadata(installOptions.metadata);
+          redirectSlackSetup(response, metadata?.workspaceId ?? null, "connected");
+        },
+        failure: (_error, installOptions, _request, response) => {
+          const metadata = parseWorkspaceSlackInstallMetadata(installOptions?.metadata);
+          redirectSlackSetup(response, metadata?.workspaceId ?? null, "failed");
+        },
+      },
     },
-    scopes: [
-        'channels:history',
-        'channels:read',
-        'channels:manage',
-        'groups:history',
-        'groups:read',
-        'chat:write',
-        'im:write',
-        'users:read',
-        'pins:write',
-        'commands',
-        'app_mentions:read',
-        'users:read.email',
-    ],
+    scopes: slackBotScopes,
 
     installationStore: {
 
@@ -171,20 +304,46 @@ const connectDB = async () => {
             if (!teamId) {
                 throw new Error("Missing team id in installation");
             }
+
+            const metadata = parseWorkspaceSlackInstallMetadata(installation.metadata);
+            const existing = await InstallationModel.findOne({ teamId }).lean();
+            const workspaceId = metadata?.workspaceId ?? existing?.workspaceId;
+
+            // New OAuth installs must include the association validated by
+            // afterInstallation. Legacy rows can still receive token refreshes.
+            if (!existing && !workspaceId) {
+                throw new Error("Refusing to persist an unassociated Slack installation");
+            }
+            if (existing?.workspaceId && workspaceId && existing.workspaceId !== workspaceId) {
+                throw new Error("Slack team is already associated with another RunbookAI workspace");
+            }
+
+            const filter = workspaceId
+                ? {
+                    teamId,
+                    $or: [
+                        { workspaceId },
+                        { workspaceId: { $exists: false } },
+                        { workspaceId: null },
+                    ],
+                }
+                : { teamId };
+
             await InstallationModel.findOneAndUpdate(
-                { teamId },
+                filter,
                 {
                     $set: {
                         teamId,
                         teamName: installation.team?.name,
+                        ...(workspaceId ? { workspaceId } : {}),
                         botToken: installation.bot?.token ? encryptToken(installation.bot.token) : undefined,
                         botUserId: installation.bot?.userId,
                         botId: installation.bot?.id,
                     },
                 },
-                { upsert: true, returnDocument: "after" }
+                { upsert: true, returnDocument: "after", runValidators: true }
             );
-            console.log(`Workspace Installed: ${installation.team?.name}`);
+            console.log(`Slack workspace installed and associated: ${installation.team?.name}`);
         },
 
         fetchInstallation: async (installQuery) => {
@@ -207,7 +366,8 @@ const connectDB = async () => {
                     scopes: [],
                     id: doc.botUserId
                 },
-                user: { id: '', token: '', scopes: [] }
+                user: { id: '', token: '', scopes: [] },
+                ...(doc.workspaceId ? { metadata: JSON.stringify({ workspaceId: doc.workspaceId }) } : {})
             } as unknown as Installation;
         },
 
@@ -229,6 +389,42 @@ console.log("✓ ExpressReceiver Initialized (OAuth)");
 // ExpressReceiver always serves the OAuth install/callback routes.
 // Events arrive via Socket Mode when SLACK_APP_TOKEN is set, otherwise via
 // the HTTP receiver (Slack Events API webhook).
+// Authenticated users receive a one-time launch link from /api/auth. Visiting
+// it consumes the launch record and invokes Bolt's normal install handler,
+// which sets its browser-bound OAuth state cookie before redirecting to Slack.
+expressReceiver.router.get("/slack/install/workspace/:token", async (req, res) => {
+    try {
+        const token = req.params.token;
+        const launch = await SlackOAuthStateModel.findOneAndDelete({
+            token,
+            kind: "install_launch",
+            expiresAt: { $gt: new Date() },
+        }).lean().exec();
+
+        if (!launch?.workspaceId || !launch.initiatedByUserId) {
+            res.status(410).send("This Slack installation link is invalid, expired, or already used.");
+            return;
+        }
+
+        if (!expressReceiver.installer) {
+            res.status(503).send("Slack installation is not configured.");
+            return;
+        }
+
+        await expressReceiver.installer.handleInstallPath(req, res, undefined, {
+            scopes: slackBotScopes,
+            metadata: JSON.stringify({
+                workspaceId: launch.workspaceId,
+                initiatedByUserId: launch.initiatedByUserId,
+            }),
+            redirectUri: slackRedirectUri,
+        });
+    } catch (error) {
+        console.error("Slack install launch failed:", error);
+        if (!res.headersSent) res.status(500).send("Unable to start Slack installation. Return to RunbookAI and try again.");
+    }
+});
+
 app.use(expressReceiver.app);
 
 const useSocketMode = Boolean(process.env.SLACK_APP_TOKEN);
@@ -405,6 +601,8 @@ const start = async () => {
     await WorkspaceModel.ensureIndexes();
     await WorkspaceMembershipModel.ensureIndexes();
     await WorkspaceInvitationModel.ensureIndexes();
+    await InstallationModel.ensureIndexes();
+    await SlackOAuthStateModel.ensureIndexes();
     await WorkflowModel.ensureIndexes();
     await ProvisioningLeaseModel.ensureIndexes();
 
@@ -512,7 +710,23 @@ const start = async () => {
     app.use("/api/team", identity, createTeamConfigRouter({ membership }));
 
     // Public auth surface — verifies Supabase JWTs per-request (no gateway middleware)
-    app.use("/api/auth", createAuthRouter());
+    app.use("/api/auth", createAuthRouter({
+      createSlackInstallLaunchUrl: async ({ workspaceId, initiatedByUserId }) => {
+        const token = randomBytes(32).toString("hex");
+        await SlackOAuthStateModel.create({
+          token,
+          kind: "install_launch",
+          workspaceId,
+          initiatedByUserId,
+          expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        });
+
+        return new URL(
+          `/slack/install/workspace/${token}`,
+          backendPublicUrl,
+        ).toString();
+      },
+    }));
 
     // Crash recovery BEFORE accepting traffic: reclaim the previous
     // process's leases immediately, then sweep periodically for jobs
