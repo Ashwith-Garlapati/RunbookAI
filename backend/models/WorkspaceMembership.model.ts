@@ -21,7 +21,7 @@ export interface IWorkspaceMembership {
   updatedAt: Date;
 }
 
-const WorkspaceMembershipSchema = new Schema<IWorkspaceMembership>(
+const WorkspaceMembershipSchema = new Schema(
   {
     _id: { type: String, default: randomUUID },
     workspaceId: { type: String, required: true, trim: true },
