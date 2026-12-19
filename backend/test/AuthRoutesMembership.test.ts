@@ -28,6 +28,9 @@ const mockMembershipFindOneAndUpdate = vi.hoisted(() => vi.fn());
 const mockMembershipUpdateOne = vi.hoisted(() => vi.fn());
 const mockWorkspaceSlugAvailable = vi.hoisted(() => vi.fn());
 const mockWorkspaceCreateWithOwner = vi.hoisted(() => vi.fn());
+const mockWorkspaceModelFindOne = vi.hoisted(() => vi.fn());
+const mockWorkspaceMembershipModelFindOne = vi.hoisted(() => vi.fn());
+const mockCreateSlackInstallLaunchUrl = vi.hoisted(() => vi.fn());
 
 const MockWebClient = vi.hoisted(() => {
   return class MockWebClient {
@@ -70,6 +73,18 @@ vi.mock("../infrastructure/MongoWorkspaceRepository.js", () => ({
   },
 }));
 
+vi.mock("../models/Workspace.model.js", () => ({
+  WorkspaceModel: {
+    findOne: mockWorkspaceModelFindOne,
+  },
+}));
+
+vi.mock("../models/WorkspaceMembership.model.js", () => ({
+  WorkspaceMembershipModel: {
+    findOne: mockWorkspaceMembershipModelFindOne,
+  },
+}));
+
 vi.mock("../models/SlackUserWorkspaceMembership.model.js", () => ({
   default: {
     findOne: mockMembershipFindOne,
@@ -86,7 +101,9 @@ import createAuthRouter from "../api/routes/auth.routes.js";
 function createApp() {
   const app = express();
   app.use(express.json());
-  app.use("/api/auth", createAuthRouter());
+  app.use("/api/auth", createAuthRouter({
+    createSlackInstallLaunchUrl: mockCreateSlackInstallLaunchUrl,
+  }));
   return app;
 }
 
@@ -138,6 +155,18 @@ describe("Auth Routes - Membership Resolution", () => {
     mockMembershipFindOneAndUpdate.mockResolvedValue({});
     mockMembershipUpdateOne.mockResolvedValue({});
     mockWorkspaceSlugAvailable.mockResolvedValue(true);
+    mockWorkspaceModelFindOne.mockReturnValue(createLeanMock({
+      _id: "workspace-123",
+      name: "Acme Engineering",
+      status: "active",
+    }));
+    mockWorkspaceMembershipModelFindOne.mockReturnValue(createLeanMock({
+      workspaceId: "workspace-123",
+      userId: "supabase-user-123",
+      role: "owner",
+      status: "active",
+    }));
+    mockCreateSlackInstallLaunchUrl.mockResolvedValue("https://backend.example/slack/install/workspace/one-time-token");
     mockWorkspaceCreateWithOwner.mockResolvedValue({
       id: "workspace-123",
       name: "Acme Engineering",
@@ -779,6 +808,104 @@ describe("Auth Routes - Membership Resolution", () => {
 
       expect(response.status).toBe(400);
       expect(response.body.error).toBe("slack_identity_missing");
+    });
+  });
+
+  describe("POST /api/auth/workspace-integration-status", () => {
+    it("returns the Slack connection for an active workspace member", async () => {
+      mockWorkspaceModelFindOne.mockReturnValue(createLeanMock({
+        _id: "workspace-123",
+        name: "Acme Engineering",
+        status: "active",
+      }));
+      mockWorkspaceMembershipModelFindOne.mockReturnValue(createLeanMock({
+        role: "owner",
+        status: "active",
+      }));
+      mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation({
+        workspaceId: "workspace-123",
+        teamName: "Acme Slack",
+      })));
+
+      const response = await request(app)
+        .post("/api/auth/workspace-integration-status")
+        .set("Authorization", "Bearer valid-token")
+        .send({ workspaceId: "workspace-123" });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({
+        workspaceId: "workspace-123",
+        workspaceName: "Acme Engineering",
+        slackConnected: true,
+        slackTeamName: "Acme Slack",
+      });
+      expect(mockWorkspaceMembershipModelFindOne).toHaveBeenCalledWith({
+        workspaceId: "workspace-123",
+        userId: "supabase-user-123",
+        status: "active",
+      });
+    });
+
+    it("rejects users who are not members of the requested workspace", async () => {
+      mockWorkspaceMembershipModelFindOne.mockReturnValue(createLeanMock(null));
+
+      const response = await request(app)
+        .post("/api/auth/workspace-integration-status")
+        .set("Authorization", "Bearer valid-token")
+        .send({ workspaceId: "workspace-123" });
+
+      expect(response.status).toBe(403);
+    });
+  });
+
+  describe("POST /api/auth/slack/install-launch", () => {
+    it("issues a one-time install URL only to an active Owner or Admin", async () => {
+      mockInstallationFindOne.mockReturnValue(createLeanMock(null));
+
+      const response = await request(app)
+        .post("/api/auth/slack/install-launch")
+        .set("Authorization", "Bearer valid-token")
+        .send({ workspaceId: "workspace-123" });
+
+      expect(response.status).toBe(200);
+      expect(response.body.installUrl).toBe("https://backend.example/slack/install/workspace/one-time-token");
+      expect(mockWorkspaceMembershipModelFindOne).toHaveBeenCalledWith({
+        workspaceId: "workspace-123",
+        userId: "supabase-user-123",
+        status: "active",
+        role: { $in: ["owner", "admin"] },
+      });
+      expect(mockCreateSlackInstallLaunchUrl).toHaveBeenCalledWith({
+        workspaceId: "workspace-123",
+        initiatedByUserId: "supabase-user-123",
+      });
+    });
+
+    it("rejects a Member and does not create an install URL", async () => {
+      mockWorkspaceMembershipModelFindOne.mockReturnValue(createLeanMock(null));
+
+      const response = await request(app)
+        .post("/api/auth/slack/install-launch")
+        .set("Authorization", "Bearer valid-token")
+        .send({ workspaceId: "workspace-123" });
+
+      expect(response.status).toBe(403);
+      expect(mockCreateSlackInstallLaunchUrl).not.toHaveBeenCalled();
+    });
+
+    it("rejects a workspace that is already linked to Slack", async () => {
+      mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation({
+        workspaceId: "workspace-123",
+      })));
+
+      const response = await request(app)
+        .post("/api/auth/slack/install-launch")
+        .set("Authorization", "Bearer valid-token")
+        .send({ workspaceId: "workspace-123" });
+
+      expect(response.status).toBe(409);
+      expect(response.body.error).toBe("slack_already_linked");
+      expect(mockCreateSlackInstallLaunchUrl).not.toHaveBeenCalled();
     });
   });
 
