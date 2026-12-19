@@ -236,6 +236,7 @@ describe("Auth Routes - Membership Resolution", () => {
       role: "member",
     });
     mockInvitationModelFindOne.mockReturnValue(createLeanMock(null));
+    mockInvitationModelFindOne.mockReturnValue(createLeanMock(null));
     mockWorkspaceCreateWithOwner.mockResolvedValue({
       id: "workspace-123",
       name: "Acme Engineering",
