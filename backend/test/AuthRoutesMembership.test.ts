@@ -26,6 +26,8 @@ const mockInstallationFind = vi.hoisted(() => vi.fn());
 const mockMembershipFindOne = vi.hoisted(() => vi.fn());
 const mockMembershipFindOneAndUpdate = vi.hoisted(() => vi.fn());
 const mockMembershipUpdateOne = vi.hoisted(() => vi.fn());
+const mockWorkspaceSlugAvailable = vi.hoisted(() => vi.fn());
+const mockWorkspaceCreateWithOwner = vi.hoisted(() => vi.fn());
 
 const MockWebClient = vi.hoisted(() => {
   return class MockWebClient {
@@ -58,6 +60,13 @@ vi.mock("../models/Installation.model.js", () => ({
     findOne: mockInstallationFindOne,
     find: mockInstallationFind,
     findOneAndUpdate: vi.fn(),
+  },
+}));
+
+vi.mock("../infrastructure/MongoWorkspaceRepository.js", () => ({
+  MongoWorkspaceRepository: class {
+    isSlugAvailable = mockWorkspaceSlugAvailable;
+    createWithOwner = mockWorkspaceCreateWithOwner;
   },
 }));
 
@@ -128,12 +137,98 @@ describe("Auth Routes - Membership Resolution", () => {
     mockMembershipFindOne.mockReturnValue(createLeanMock(null));
     mockMembershipFindOneAndUpdate.mockResolvedValue({});
     mockMembershipUpdateOne.mockResolvedValue({});
+    mockWorkspaceSlugAvailable.mockResolvedValue(true);
+    mockWorkspaceCreateWithOwner.mockResolvedValue({
+      id: "workspace-123",
+      name: "Acme Engineering",
+      slug: "acme-engineering",
+      organizationDetails: { industry: "Software" },
+      createdByUserId: "supabase-user-123",
+      status: "active",
+      createdAt: new Date("2026-01-01T00:00:00.000Z"),
+      updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+    });
 
     app = createApp();
   });
 
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  describe("POST /api/auth/create-workspace", () => {
+    it("requires a verified Supabase session", async () => {
+      mockGetUser.mockResolvedValue({ data: { user: null }, error: new Error("invalid token") });
+
+      const response = await request(app).post("/api/auth/create-workspace").send({
+        name: "Acme Engineering",
+        slug: "acme-engineering",
+      });
+
+      expect(response.status).toBe(401);
+      expect(mockWorkspaceCreateWithOwner).not.toHaveBeenCalled();
+    });
+
+    it("creates the workspace and assigns ownership to the verified user, not the request body", async () => {
+      const response = await request(app)
+        .post("/api/auth/create-workspace")
+        .set("Authorization", "Bearer valid-token")
+        .send({
+          name: "  Acme Engineering  ",
+          slug: "Acme-Engineering",
+          createdByUserId: "attacker-controlled-user-id",
+          organizationDetails: {
+            website: "https://acme.example",
+            industry: "  Software  ",
+            companySize: "51-200 employees",
+          },
+        });
+
+      expect(response.status).toBe(201);
+      expect(response.body.workspace.id).toBe("workspace-123");
+      expect(mockWorkspaceSlugAvailable).toHaveBeenCalledWith("acme-engineering", undefined);
+      expect(mockWorkspaceCreateWithOwner).toHaveBeenCalledWith({
+        name: "Acme Engineering",
+        slug: "acme-engineering",
+        organizationDetails: {
+          website: "https://acme.example",
+          industry: "Software",
+          companySize: "51-200 employees",
+        },
+        createdByUserId: "supabase-user-123",
+      });
+    });
+
+    it("returns 409 when the requested workspace URL is already taken", async () => {
+      mockWorkspaceSlugAvailable.mockResolvedValue(false);
+
+      const response = await request(app)
+        .post("/api/auth/create-workspace")
+        .set("Authorization", "Bearer valid-token")
+        .send({
+          name: "Acme Engineering",
+          slug: "acme-engineering",
+        });
+
+      expect(response.status).toBe(409);
+      expect(response.body.error).toBe("WORKSPACE_SLUG_CONFLICT");
+      expect(mockWorkspaceCreateWithOwner).not.toHaveBeenCalled();
+    });
+
+    it("rejects malformed organization details without touching persistence", async () => {
+      const response = await request(app)
+        .post("/api/auth/create-workspace")
+        .set("Authorization", "Bearer valid-token")
+        .send({
+          name: "Acme Engineering",
+          slug: "acme-engineering",
+          organizationDetails: { industry: ["Software"] },
+        });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error).toBe("bad_request");
+      expect(mockWorkspaceCreateWithOwner).not.toHaveBeenCalled();
+    });
   });
 
   describe("POST /api/auth/resolve-workspaces", () => {
