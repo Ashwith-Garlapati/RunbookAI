@@ -31,6 +31,11 @@ const mockWorkspaceCreateWithOwner = vi.hoisted(() => vi.fn());
 const mockWorkspaceModelFindOne = vi.hoisted(() => vi.fn());
 const mockWorkspaceMembershipModelFindOne = vi.hoisted(() => vi.fn());
 const mockCreateSlackInstallLaunchUrl = vi.hoisted(() => vi.fn());
+const mockInvitationCreate = vi.hoisted(() => vi.fn());
+const mockInvitationList = vi.hoisted(() => vi.fn());
+const mockInvitationRevoke = vi.hoisted(() => vi.fn());
+const mockInvitationAccept = vi.hoisted(() => vi.fn());
+const mockInvitationModelFindOne = vi.hoisted(() => vi.fn());
 
 const MockWebClient = vi.hoisted(() => {
   return class MockWebClient {
@@ -132,9 +137,14 @@ function mockInstallation(overrides = {}) {
 }
 
 function createLeanMock(result: any) {
-  return {
-    lean: vi.fn().mockResolvedValue(result),
-  };
+  const query: any = {};
+  query.select = vi.fn(() => query);
+  query.lean = vi.fn(() => query);
+  query.sort = vi.fn(() => query);
+  query.exec = vi.fn().mockResolvedValue(result);
+  query.then = (resolve: (value: any) => unknown, reject?: (reason: unknown) => unknown) =>
+    Promise.resolve(result).then(resolve, reject);
+  return query;
 }
 
 describe("Auth Routes - Membership Resolution", () => {
@@ -167,6 +177,46 @@ describe("Auth Routes - Membership Resolution", () => {
       status: "active",
     }));
     mockCreateSlackInstallLaunchUrl.mockResolvedValue("https://backend.example/slack/install/workspace/one-time-token");
+    const invitationDate = new Date("2026-12-20T00:00:00.000Z");
+    mockInvitationCreate.mockImplementation(async (params: any) => ({
+      id: "invitation-123",
+      workspaceId: params.workspaceId,
+      email: params.email,
+      role: params.role,
+      invitedByUserId: params.actorUserId,
+      status: "pending",
+      expiresAt: params.expiresAt,
+      createdAt: invitationDate,
+      updatedAt: invitationDate,
+    }));
+    mockInvitationList.mockResolvedValue([{
+      id: "invitation-123",
+      workspaceId: "workspace-123",
+      email: "member@example.com",
+      role: "member",
+      invitedByUserId: "supabase-user-123",
+      status: "pending",
+      expiresAt: new Date("2027-01-01T00:00:00.000Z"),
+      createdAt: invitationDate,
+      updatedAt: invitationDate,
+    }]);
+    mockInvitationRevoke.mockResolvedValue({
+      id: "invitation-123",
+      workspaceId: "workspace-123",
+      email: "member@example.com",
+      role: "member",
+      invitedByUserId: "supabase-user-123",
+      status: "revoked",
+      expiresAt: new Date("2027-01-01T00:00:00.000Z"),
+      createdAt: invitationDate,
+      updatedAt: invitationDate,
+    });
+    mockInvitationAccept.mockResolvedValue({
+      workspaceId: "workspace-123",
+      workspaceName: "Acme Engineering",
+      role: "member",
+    });
+    mockInvitationModelFindOne.mockReturnValue(createLeanMock(null));
     mockWorkspaceCreateWithOwner.mockResolvedValue({
       id: "workspace-123",
       name: "Acme Engineering",
@@ -988,6 +1038,125 @@ describe("Auth Routes - Membership Resolution", () => {
       expect(response.status).toBe(409);
       expect(response.body.error).toBe("slack_already_linked");
       expect(mockCreateSlackInstallLaunchUrl).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Workspace invitation endpoints", () => {
+    it("creates an Admin or Member invitation for the verified Owner and returns a copyable URL", async () => {
+      const response = await request(app)
+        .post("/api/auth/workspaces/workspace-123/invitations")
+        .set("Authorization", "Bearer valid-token")
+        .send({ email: " New.Member@Example.com ", role: "admin" });
+
+      expect(response.status).toBe(201);
+      expect(response.body.invitation.email).toBe("new.member@example.com");
+      expect(response.body.invitation.role).toBe("admin");
+      expect(response.body.invitationUrl).toContain("/accept-invitation?token=");
+      expect(response.body.emailSent).toBe(false);
+      expect(mockInvitationCreate).toHaveBeenCalledWith(expect.objectContaining({
+        workspaceId: "workspace-123",
+        actorUserId: "supabase-user-123",
+        email: "new.member@example.com",
+        normalizedEmail: "new.member@example.com",
+        role: "admin",
+        tokenHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      }));
+    });
+
+    it("rejects Owner as an invitational role", async () => {
+      const response = await request(app)
+        .post("/api/auth/workspaces/workspace-123/invitations")
+        .set("Authorization", "Bearer valid-token")
+        .send({ email: "member@example.com", role: "owner" });
+
+      expect(response.status).toBe(400);
+      expect(mockInvitationCreate).not.toHaveBeenCalled();
+    });
+
+    it("returns 401 when the inviter has no verified Supabase session", async () => {
+      mockGetUser.mockResolvedValue({ data: { user: null }, error: new Error("bad token") });
+      const response = await request(app)
+        .post("/api/auth/workspaces/workspace-123/invitations")
+        .send({ email: "member@example.com", role: "member" });
+
+      expect(response.status).toBe(401);
+      expect(mockInvitationCreate).not.toHaveBeenCalled();
+    });
+
+    it("returns 403 when repository authorization rejects a non-Owner/Admin", async () => {
+      const { WorkspaceAccessDeniedError } = await import("../domains/workspace/WorkspaceErrors.js");
+      mockInvitationCreate.mockRejectedValueOnce(new WorkspaceAccessDeniedError("Only workspace Owners and Admins can manage invitations"));
+
+      const response = await request(app)
+        .post("/api/auth/workspaces/workspace-123/invitations")
+        .set("Authorization", "Bearer valid-token")
+        .send({ email: "member@example.com", role: "member" });
+
+      expect(response.status).toBe(403);
+    });
+
+    it("lists invitations for the active workspace manager", async () => {
+      const response = await request(app)
+        .get("/api/auth/workspaces/workspace-123/invitations")
+        .set("Authorization", "Bearer valid-token");
+
+      expect(response.status).toBe(200);
+      expect(response.body.workspace.name).toBe("Acme Engineering");
+      expect(response.body.invitations).toHaveLength(1);
+      expect(mockInvitationList).toHaveBeenCalledWith("workspace-123", "supabase-user-123");
+    });
+
+    it("revokes a pending invitation for the verified workspace manager", async () => {
+      const response = await request(app)
+        .delete("/api/auth/workspaces/workspace-123/invitations/invitation-123")
+        .set("Authorization", "Bearer valid-token");
+
+      expect(response.status).toBe(200);
+      expect(response.body.invitation.status).toBe("revoked");
+      expect(mockInvitationRevoke).toHaveBeenCalledWith(
+        "workspace-123",
+        "invitation-123",
+        "supabase-user-123",
+      );
+    });
+
+    it("accepts an invitation using the verified user's email and identity", async () => {
+      const response = await request(app)
+        .post("/api/auth/invitations/accept")
+        .set("Authorization", "Bearer valid-token")
+        .send({ token: "x".repeat(48) });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({
+        accepted: true,
+        workspaceId: "workspace-123",
+        role: "member",
+      });
+      expect(mockInvitationAccept).toHaveBeenCalledWith(expect.objectContaining({
+        acceptedByUserId: "supabase-user-123",
+        normalizedEmail: "user@example.com",
+        tokenHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      }));
+    });
+
+    it("previews a valid invitation without requiring an authenticated session", async () => {
+      mockInvitationModelFindOne.mockReturnValue(createLeanMock({
+        workspaceId: "workspace-123",
+        email: "member@example.com",
+        role: "member",
+        expiresAt: new Date("2027-01-01T00:00:00.000Z"),
+      }));
+
+      const response = await request(app)
+        .post("/api/auth/invitations/preview")
+        .send({ token: "x".repeat(48) });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({
+        email: "member@example.com",
+        role: "member",
+        workspaceName: "Acme Engineering",
+      });
     });
   });
 
