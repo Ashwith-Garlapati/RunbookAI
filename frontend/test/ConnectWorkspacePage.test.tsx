@@ -126,7 +126,7 @@ describe("ConnectWorkspacePage", () => {
     expect(mockRouterPush).toHaveBeenCalledWith("/invite-team?workspaceId=workspace-123");
   });
 
-  it("allows the owner to skip the optional Slack step and continue to team invitations", async () => {
+  it("does not allow onboarding to continue while Slack is disconnected", async () => {
     fetchMock.mockResolvedValue(jsonResponse(200, {
       workspaceId: "workspace-123",
       workspaceName: "Acme Engineering",
@@ -136,10 +136,10 @@ describe("ConnectWorkspacePage", () => {
 
     render(<ConnectWorkspacePage />);
 
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: /skip slack for now/i }));
-
-    expect(mockRouterPush).toHaveBeenCalledWith("/invite-team?workspaceId=workspace-123");
+    expect(await screen.findByRole("button", { name: /install runbookai for slack/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /skip slack/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /continue to invite teammates/i })).not.toBeInTheDocument();
+    expect(mockRouterPush).not.toHaveBeenCalled();
   });
 
   it("returns to sign in when the status endpoint rejects the session", async () => {
