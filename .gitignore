@@ -2,3 +2,9 @@ node_modules/
 dist/
 .env
 *.tsbuildinfo
+
+# Frontend HTML reference files (not part of the build)
+frontend/*.html
+
+# Next.js build output
+.next/

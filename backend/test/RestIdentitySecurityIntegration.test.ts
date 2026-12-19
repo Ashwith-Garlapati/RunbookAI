@@ -14,11 +14,11 @@ import request from "supertest";
 import {
   GatewayAssertionAuthenticator,
   signGatewayAssertion,
-} from "../api/GatewayAssertionAuthenticator.js";
-import { createRestAuthenticatorFromEnv } from "../api/identityConfig.js";
-import { identityMiddleware } from "../api/identity.middleware.js";
-import { createIncidentsRouter } from "../api/incidents.routes.js";
-import { createTeamConfigRouter } from "../api/teamConfig.routes.js";
+} from "../api/middleware/GatewayAssertionAuthenticator.js";
+import { createRestAuthenticatorFromEnv } from "../api/middleware/identityConfig.js";
+import { identityMiddleware } from "../api/middleware/identity.middleware.js";
+import { createIncidentsRouter } from "../api/routes/incidents.routes.js";
+import { createTeamConfigRouter } from "../api/routes/teamConfig.routes.js";
 import { IncidentCoordinator } from "../domains/incident/IncidentCoordinator.js";
 import { IncidentBus } from "../domains/incident/IncidentBus.js";
 import { DefaultMembershipResolver } from "../domains/incident/IncidentRepository.js";

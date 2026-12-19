@@ -1,0 +1,526 @@
+﻿import { Router, type Request, type Response } from "express";
+import { createClient } from "@supabase/supabase-js";
+import InstallationModel from "../../models/Installation.model.js";
+import SlackUserWorkspaceMembershipModel from "../../models/SlackUserWorkspaceMembership.model.js";
+import { decryptToken } from "../../slack/tokenCrypto.js";
+import { WebClient } from "@slack/web-api";
+
+/**
+ * Auth routes are PUBLIC — they verify Supabase JWTs per-request instead of
+ * relying on the gateway-assertion identity middleware used by /api/incidents.
+ */
+function createAuthRouter(): Router {
+  const supabaseUrl = process.env.SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (!supabaseUrl || !serviceKey) {
+    console.warn("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY missing — auth routes disabled");
+    return Router();
+  }
+
+  // Service-role client: NEVER expose this client or key to the frontend.
+  const supabaseAdmin = createClient(supabaseUrl, serviceKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+
+  const router = Router();
+
+  /** Verify a Supabase access token and return the user, or null. */
+  async function verifyUser(req: Request) {
+    const authHeader = req.headers.authorization;
+    if (!authHeader?.startsWith("Bearer ")) return null;
+    const token = authHeader.slice("Bearer ".length).trim();
+    if (!token) return null;
+
+    const { data, error } = await supabaseAdmin.auth.getUser(token);
+    if (error || !data?.user) return null;
+    return data.user;
+  }
+
+  /**
+   * Slack API error classification.
+   * Returns an object describing the error type for proper handling.
+   * If the error already has classification properties (from lookupUserByEmail re-throw),
+   * those take precedence.
+   */
+  function classifySlackError(error: unknown): { code: string; message: string; retryable: boolean; fatal: boolean; retryAfter?: number } {
+    const err = error as { 
+      data?: { error?: string; retry_after?: number }; 
+      message?: string; 
+      status?: number; 
+      code?: string; 
+      retryable?: boolean; 
+      fatal?: boolean;
+      retryAfter?: number;
+      headers?: Record<string, string>;
+    };
+    
+    // If error already has classification properties (from re-throw), use them
+    if (err?.code && typeof err.retryable === "boolean" && typeof err.fatal === "boolean") {
+      const result: { code: string; message: string; retryable: boolean; fatal: boolean; retryAfter?: number } = {
+        code: err.code,
+        message: err.message ?? "Slack API error",
+        retryable: err.retryable,
+        fatal: err.fatal,
+      };
+      if (err.retryAfter !== undefined) {
+        result.retryAfter = err.retryAfter;
+      }
+      return result;
+    }
+
+    const slackError = err?.data?.error;
+    const status = err?.status;
+    const message = err?.message ?? String(error);
+
+    // users_not_found — user doesn't exist in this workspace
+    if (slackError === "users_not_found") {
+      return { code: "users_not_found", message: "User not found in workspace", retryable: false, fatal: false };
+    }
+
+    // Missing scopes
+    if (slackError === "missing_scope" || slackError === "missing_required_scope") {
+      return { code: "missing_scope", message: "Bot token lacks required scopes (users:read, users:read.email)", retryable: false, fatal: true };
+    }
+
+    // Revoked/invalid token
+    if (slackError === "invalid_auth" || slackError === "token_revoked" || slackError === "account_inactive") {
+      return { code: "token_revoked", message: "Bot token is invalid or revoked", retryable: false, fatal: true };
+    }
+
+    // Rate limit
+    if (slackError === "rate_limited" || status === 429) {
+      const retryAfter = Number(err?.data?.retry_after) || Number(err?.headers?.["retry-after"]) || 60;
+      return { code: "rate_limited", message: "Slack rate limit exceeded", retryable: true, fatal: false, retryAfter };
+    }
+
+    // Network/outage
+    if (slackError === "service_unavailable" || (status ?? 0) >= 500 || err?.code === "ECONNREFUSED" || err?.code === "ETIMEDOUT") {
+      return { code: "slack_outage", message: "Slack API unavailable", retryable: true, fatal: false };
+    }
+
+    // Unknown — treat as potentially retryable, never as "no membership"
+    return { code: "unknown", message, retryable: true, fatal: false };
+  }
+
+  /**
+   * Look up a Slack user by email using a bot token.
+   * Returns the Slack user if found and active, null if users_not_found,
+   * throws for other errors (caller decides retry/fatal handling).
+   */
+  async function lookupUserByEmail(
+    botToken: string,
+    email: string,
+    expectedTeamId: string
+  ): Promise<{ slackUserId: string; teamId: string; isActive: boolean } | null> {
+    const client = new WebClient(botToken);
+
+    try {
+      const result = await client.users.lookupByEmail({ email });
+      if (!result.ok || !result.user) {
+        // No user returned — treat as not found
+        return null;
+      }
+
+      const user = result.user;
+      const slackUserId = user?.id;
+      const teamId = user?.team_id;
+
+      // Verify the user belongs to the expected team
+      if (!slackUserId || !teamId || teamId !== expectedTeamId) {
+        console.warn(`Slack user ${slackUserId ?? "unknown"} belongs to team ${teamId ?? "unknown"}, expected ${expectedTeamId}`);
+        return null;
+      }
+
+      // Verify user is active (not deactivated)
+      if (user.deleted === true) {
+        return null;
+      }
+
+      return {
+        slackUserId,
+        teamId,
+        isActive: true,
+      };
+    } catch (error: any) {
+      const classification = classifySlackError(error);
+
+      if (classification.code === "users_not_found") {
+        return null;
+      }
+
+      // Re-throw with classification for caller to handle
+      throw Object.assign(new Error(classification.message), {
+        code: classification.code,
+        retryable: classification.retryable,
+        fatal: classification.fatal,
+        retryAfter: classification.retryAfter,
+      });
+    }
+  }
+
+  /**
+   * POST /api/auth/health
+   * Liveness for the auth surface (public).
+   */
+  router.get("/health", (_req, res) => {
+    res.status(200).json({ status: "ok", service: "runbookai-auth" });
+  });
+
+  /**
+   * POST /api/auth/workspace-status
+   * Slack sign-in: check whether the Slack workspace is connected to RunbookAI
+   * and whether this user resolves to a membership. Trust boundary: identity
+   * comes from the verified Supabase session, never from the request body.
+   */
+  router.post("/workspace-status", async (req, res) => {
+    try {
+      const user = await verifyUser(req);
+      if (!user) {
+        return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
+      }
+
+      // Derive Slack identity from the verified token claims — NOT from body
+      const meta = user.user_metadata ?? {};
+      const slackTeamId = meta["https://slack.com/team_id"];
+      const slackUserId = meta["https://slack.com/user_id"];
+
+      if (!slackTeamId || !slackUserId) {
+        return res.status(400).json({
+          error: "slack_identity_missing",
+          message: "Session does not carry a Slack identity",
+        });
+      }
+
+      // Check installation (connected workspace) — service role, backend-only
+      const installation = await InstallationModel.findOne({ teamId: slackTeamId }).lean();
+      const connected = Boolean(installation?.botToken);
+
+      return res.status(200).json({
+        connected,
+        teamId: slackTeamId,
+        teamName: installation?.teamName ?? meta["https://slack.com/team_name"] ?? null,
+        redirectTo: connected ? "/workspace-selector" : "/connect-workspace",
+      });
+    } catch (err) {
+      console.error("workspace-status error:", err);
+      return res.status(500).json({ error: "internal_error", message: "Unexpected error" });
+    }
+  });
+
+  /**
+   * POST /api/auth/resolve-workspaces
+   * Returns the list of eligible workspaces for the verified user.
+   * - Slack OIDC: direct workspace from the verified Slack identity
+   * - Email OTP: verified email + Slack users.lookupByEmail against each
+   *   connected workspace's bot token (requires users:read + users:read.email)
+   *
+   * Never grants access based solely on email domain.
+   */
+  router.post("/resolve-workspaces", async (req, res) => {
+    try {
+      const user = await verifyUser(req);
+      if (!user) {
+        return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
+      }
+
+      const meta = user.user_metadata ?? {};
+      const slackTeamId = meta["https://slack.com/team_id"];
+      const slackUserId = meta["https://slack.com/user_id"];
+      const email = user.email ?? "";
+
+      const workspaces: Array<{
+        teamId: string;
+        teamName: string;
+        connected: boolean;
+      }> = [];
+
+      // Track errors for partial-failure reporting
+      const errors: Array<{ teamId: string; code: string; message: string; retryable: boolean; fatal?: boolean }> = [];
+
+      if (slackTeamId && slackUserId) {
+        // Slack OIDC path: user already authenticated with this workspace
+        const installation = await InstallationModel.findOne({ teamId: slackTeamId }).lean();
+        if (installation?.botToken) {
+          // Upsert membership record for future fast-path revalidation
+          await SlackUserWorkspaceMembershipModel.findOneAndUpdate(
+            { supabaseUserId: user.id, teamId: slackTeamId },
+            {
+              $set: {
+                supabaseUserId: user.id,
+                slackUserId,
+                teamId: slackTeamId,
+                teamName: installation.teamName,
+                email: user.email ?? "",
+                slackUserActive: true,
+                lastRevalidatedAt: new Date(),
+              },
+            },
+            { upsert: true, new: true }
+          );
+
+          workspaces.push({
+            teamId: installation.teamId,
+            teamName: installation.teamName ?? installation.teamId,
+            connected: true,
+          });
+        }
+      } else if (email) {
+        // Email OTP path: require a verified email
+        const emailVerified = user.email_confirmed_at != null;
+        if (!emailVerified) {
+          return res.status(403).json({
+            error: "email_unverified",
+            message: "Email must be verified to resolve workspaces",
+          });
+        }
+
+        // Fetch all connected installations
+        const installations = await InstallationModel.find({ botToken: { $exists: true, $ne: null } }).lean();
+
+        for (const inst of installations) {
+          if (!inst.botToken) continue;
+
+          try {
+            const decryptedToken = decryptToken(inst.botToken);
+
+            // Look up the user by email in this workspace
+            const lookup = await lookupUserByEmail(decryptedToken, email, inst.teamId);
+
+            if (lookup) {
+              // Membership confirmed — upsert mapping
+              await SlackUserWorkspaceMembershipModel.findOneAndUpdate(
+                { supabaseUserId: user.id, teamId: inst.teamId },
+                {
+                  $set: {
+                    supabaseUserId: user.id,
+                    slackUserId: lookup.slackUserId,
+                    teamId: inst.teamId,
+                    teamName: inst.teamName,
+                    email,
+                    slackUserActive: lookup.isActive,
+                    lastRevalidatedAt: new Date(),
+                  },
+                },
+                { upsert: true, new: true }
+              );
+
+              workspaces.push({
+                teamId: inst.teamId,
+                teamName: inst.teamName ?? inst.teamId,
+                connected: true,
+              });
+            }
+            // If lookup returns null, user not in this workspace — skip silently
+          } catch (err: any) {
+            const classification = classifySlackError(err);
+            if (classification.code === "users_not_found") {
+              // Expected — user not in this workspace
+              continue;
+            }
+
+            // Log and collect error but continue checking other workspaces
+            console.error(`Slack lookup failed for team ${inst.teamId}:`, err?.message ?? err);
+            errors.push({
+              teamId: inst.teamId,
+              code: classification.code,
+              message: classification.message,
+              retryable: classification.retryable,
+            });
+
+            // If fatal (missing scope, revoked token), we still continue — other workspaces may work
+          }
+        }
+      }
+
+      // If no workspaces found AND there were fatal errors, surface them
+      const hasFatalErrors = errors.some((e) => e.code === "missing_scope" || e.code === "token_revoked");
+      const hasRetryableErrors = errors.some((e) => e.retryable);
+
+      if (workspaces.length === 0 && hasFatalErrors) {
+        return res.status(500).json({
+          error: "configuration_error",
+          message: "Workspace configuration issue — contact administrator",
+          details: errors.filter((e) => e.fatal).map((e) => ({ teamId: e.teamId, message: e.message })),
+        });
+      }
+
+      if (workspaces.length === 0 && hasRetryableErrors) {
+        return res.status(503).json({
+          error: "temporary_unavailable",
+          message: "Could not verify workspace membership — please try again",
+          details: errors.filter((e) => e.retryable).map((e) => ({ teamId: e.teamId, message: e.message })),
+        });
+      }
+
+      return res.status(200).json({
+        workspaces,
+        redirectTo: workspaces.length === 1 ? "/app" : "/workspace-selector",
+        partialErrors: errors.length > 0 ? errors : undefined,
+      });
+    } catch (err) {
+      console.error("resolve-workspaces error:", err);
+      return res.status(500).json({ error: "internal_error", message: "Unexpected error" });
+    }
+  });
+
+  /**
+   * POST /api/auth/select-workspace
+   * Confirms the verified user's membership in the chosen workspace before
+   * allowing access. Workspace IDs from the client are never trusted — the
+   * server re-verifies eligibility against the membership store and Slack.
+   */
+  router.post("/select-workspace", async (req, res) => {
+    try {
+      const user = await verifyUser(req);
+      if (!user) {
+        return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
+      }
+
+      const { teamId } = req.body as { teamId?: string };
+      if (!teamId || typeof teamId !== "string") {
+        return res.status(400).json({ error: "bad_request", message: "teamId is required" });
+      }
+
+      // Verify the workspace exists and is connected
+      const installation = await InstallationModel.findOne({ teamId }).lean();
+      if (!installation?.botToken) {
+        return res.status(404).json({
+          error: "workspace_not_connected",
+          message: "That workspace is not connected to RunbookAI",
+        });
+      }
+
+      // Check if we have a cached membership record
+      const cachedMembership = await SlackUserWorkspaceMembershipModel.findOne({
+        supabaseUserId: user.id,
+        teamId,
+      }).lean();
+
+      // Derive Slack identity from the verified token claims
+      const meta = user.user_metadata ?? {};
+      const slackTeamId = meta["https://slack.com/team_id"];
+      const slackUserId = meta["https://slack.com/user_id"];
+      const email = user.email ?? "";
+
+      let eligible = false;
+      let revalidationNeeded = false;
+
+      if (slackTeamId && slackUserId) {
+        // Slack OIDC path: direct team match
+        eligible = slackTeamId === teamId;
+        if (eligible && cachedMembership) {
+          // Update revalidation timestamp
+          await SlackUserWorkspaceMembershipModel.updateOne(
+            { _id: cachedMembership._id },
+            { $set: { lastRevalidatedAt: new Date() } }
+          );
+        }
+      } else if (email && cachedMembership) {
+        // Email OTP path: verify cached membership is fresh (within 24h)
+        const ageHours = (Date.now() - new Date(cachedMembership.lastRevalidatedAt).getTime()) / (1000 * 60 * 60);
+        if (ageHours < 24 && cachedMembership.slackUserActive) {
+          eligible = true;
+        } else {
+          // Revalidate against Slack
+          revalidationNeeded = true;
+        }
+      }
+
+      if (!eligible) {
+        // Try live revalidation if we have email and installation
+        if (email && installation.botToken) {
+          try {
+            const decryptedToken = decryptToken(installation.botToken);
+            const lookup = await lookupUserByEmail(decryptedToken, email, teamId);
+
+            if (lookup) {
+              eligible = true;
+              // Upsert fresh membership
+              await SlackUserWorkspaceMembershipModel.findOneAndUpdate(
+                { supabaseUserId: user.id, teamId },
+                {
+                  $set: {
+                    supabaseUserId: user.id,
+                    slackUserId: lookup.slackUserId,
+                    teamId,
+                    teamName: installation.teamName,
+                    email,
+                    slackUserActive: lookup.isActive,
+                    lastRevalidatedAt: new Date(),
+                  },
+                },
+                { upsert: true, new: true }
+              );
+            }
+          } catch (err: any) {
+            const classification = classifySlackError(err);
+            if (classification.code === "users_not_found") {
+              // Not a member
+            } else if (classification.retryable) {
+              return res.status(503).json({
+                error: "temporary_unavailable",
+                message: "Could not verify membership — please try again",
+              });
+            } else if (classification.fatal) {
+              return res.status(500).json({
+                error: "configuration_error",
+                message: "Workspace configuration issue — contact administrator",
+              });
+            }
+          }
+        }
+      }
+
+      if (!eligible) {
+        return res.status(403).json({
+          error: "forbidden",
+          message: "You do not have access to this workspace",
+        });
+      }
+
+      return res.status(200).json({ redirectTo: "/app", teamId: installation.teamId });
+    } catch (err) {
+      console.error("select-workspace error:", err);
+      return res.status(500).json({ error: "internal_error", message: "Unexpected error" });
+    }
+  });
+
+  /**
+   * POST /api/auth/request-access
+   * Records an access request for the verified user for the given workspace.
+   */
+  router.post("/request-access", async (req, res) => {
+    try {
+      const user = await verifyUser(req);
+      if (!user) {
+        return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
+      }
+
+      const { slackTeamId } = req.body as { slackTeamId?: string | null };
+
+      // An access request is only meaningful if the workspace is known
+      if (slackTeamId) {
+        const installation = await InstallationModel.findOne({ teamId: slackTeamId }).lean();
+        if (!installation) {
+          return res.status(404).json({
+            error: "workspace_not_found",
+            message: "That workspace is not registered with RunbookAI",
+          });
+        }
+      }
+
+      // TODO: persist the access request (email to admin / ticket)
+      console.log(`Access request from ${user.email} for team ${slackTeamId ?? "unknown"}`);
+
+      return res.status(200).json({ ok: true });
+    } catch (err) {
+      console.error("request-access error:", err);
+      return res.status(500).json({ error: "internal_error", message: "Unexpected error" });
+    }
+  });
+
+  return router;
+}
+
+export default createAuthRouter;

@@ -10,17 +10,17 @@
 
 import { Router, type Request, type Response } from "express";
 
-import type { IncidentCoordinator } from "../domains/incident/IncidentCoordinator.js";
-import type { Incident } from "../domains/incident/Incident.js";
-import { IncidentStatus } from "../domains/incident/IncidentStatus.js";
-import { parseSeverity } from "../domains/incident/IncidentSeverity.js";
-import { parseRole, IncidentRole } from "../domains/incident/IncidentRoles.js";
-import { IncidentAuthorizationError } from "../domains/incident/IncidentPermissions.js";
-import { IncidentVersionConflictError } from "../domains/incident/IncidentRepository.js";
-import type { ProvisioningResult } from "../domains/incident/IncidentProvisioningWorkflow.js";
-import type { ChannelClientLike } from "../slack/SlackChannelManager.js";
-import { logger } from "../observability/logger.js";
-import { getRequestIdentity } from "./identity.middleware.js";
+import type { IncidentCoordinator } from "../../domains/incident/IncidentCoordinator.js";
+import type { Incident } from "../../domains/incident/Incident.js";
+import { IncidentStatus } from "../../domains/incident/IncidentStatus.js";
+import { parseSeverity } from "../../domains/incident/IncidentSeverity.js";
+import { parseRole, IncidentRole } from "../../domains/incident/IncidentRoles.js";
+import { IncidentAuthorizationError } from "../../domains/incident/IncidentPermissions.js";
+import { IncidentVersionConflictError } from "../../domains/incident/IncidentRepository.js";
+import type { ProvisioningResult } from "../../domains/incident/IncidentProvisioningWorkflow.js";
+import type { ChannelClientLike } from "../../slack/SlackChannelManager.js";
+import { logger } from "../../observability/logger.js";
+import { getRequestIdentity } from "../middleware/identity.middleware.js";
 
 export interface IncidentsApiDeps {
   coordinator: IncidentCoordinator;
@@ -34,7 +34,7 @@ export interface IncidentsApiDeps {
       description?: string;
       incidentType?: string;
       affectedService?: string;
-      severity?: import("../domains/incident/IncidentSeverity.js").IncidentSeverity;
+      severity?: import("../../domains/incident/IncidentSeverity.js").IncidentSeverity;
       reporterId: string;
       originChannelId?: string | null;
       originMessageTs?: string | null;
@@ -45,8 +45,8 @@ export interface IncidentsApiDeps {
       externalIdentities?:
         | ReadonlyMap<string, string>
         | readonly { provider: string; providerAccountId: string; externalIncidentId: string }[];
-      trigger?: import("../domains/investigation/Trigger.js").Trigger;
-      slackClient?: import("../slack/SlackChannelManager.js").ChannelClientLike;
+      trigger?: import("../../domains/investigation/Trigger.js").Trigger;
+      slackClient?: import("../../slack/SlackChannelManager.js").ChannelClientLike;
     }): Promise<ProvisioningResult>;
   };
 }

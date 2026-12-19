@@ -1,0 +1,723 @@
+/**
+ * Auth Routes Membership Resolution Tests
+ *
+ * Tests for POST /api/auth/resolve-workspaces and POST /api/auth/select-workspace
+ * covering Slack OIDC and Email OTP paths with proper error handling.
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import express from "express";
+import request from "supertest";
+
+// Set required env vars BEFORE any imports that use them
+process.env.SUPABASE_URL = "https://test.supabase.co";
+process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-key";
+process.env.SLACK_SIGNING_SECRET = "test";
+process.env.SLACK_CLIENT_ID = "test";
+process.env.SLACK_CLIENT_SECRET = "test";
+process.env.SLACK_REDIRECT_URI = "https://test.com";
+
+// Hoisted mocks - these run before imports
+const mockGetUser = vi.hoisted(() => vi.fn());
+const mockLookupByEmail = vi.hoisted(() => vi.fn());
+const mockDecryptToken = vi.hoisted(() => vi.fn().mockReturnValue("xoxb-decrypted-token"));
+const mockInstallationFindOne = vi.hoisted(() => vi.fn());
+const mockInstallationFind = vi.hoisted(() => vi.fn());
+const mockMembershipFindOne = vi.hoisted(() => vi.fn());
+const mockMembershipFindOneAndUpdate = vi.hoisted(() => vi.fn());
+const mockMembershipUpdateOne = vi.hoisted(() => vi.fn());
+
+const MockWebClient = vi.hoisted(() => {
+  return class MockWebClient {
+    users = {
+      lookupByEmail: mockLookupByEmail,
+    };
+    constructor() {}
+  };
+});
+
+vi.mock("@supabase/supabase-js", () => ({
+  createClient: vi.fn(() => ({
+    auth: {
+      getUser: mockGetUser,
+    },
+  })),
+}));
+
+vi.mock("@slack/web-api", () => ({
+  WebClient: MockWebClient,
+}));
+
+vi.mock("../slack/tokenCrypto.js", () => ({
+  decryptToken: mockDecryptToken,
+  encryptToken: vi.fn((t) => `enc:${t}`),
+}));
+
+vi.mock("../models/Installation.model.js", () => ({
+  default: {
+    findOne: mockInstallationFindOne,
+    find: mockInstallationFind,
+    findOneAndUpdate: vi.fn(),
+  },
+}));
+
+vi.mock("../models/SlackUserWorkspaceMembership.model.js", () => ({
+  default: {
+    findOne: mockMembershipFindOne,
+    findOneAndUpdate: mockMembershipFindOneAndUpdate,
+    findOneAndDelete: vi.fn(),
+    updateOne: mockMembershipUpdateOne,
+    ensureIndexes: vi.fn().mockResolvedValue(undefined),
+  },
+}));
+
+// Import AFTER mocks are set up
+import createAuthRouter from "../api/routes/auth.routes.js";
+
+function createApp() {
+  const app = express();
+  app.use(express.json());
+  app.use("/api/auth", createAuthRouter());
+  return app;
+}
+
+function mockSupabaseUser(overrides = {}) {
+  return {
+    id: "supabase-user-123",
+    email: "user@example.com",
+    email_confirmed_at: "2024-01-01T00:00:00Z",
+    user_metadata: {
+      "https://slack.com/team_id": "T123",
+      "https://slack.com/user_id": "U123",
+      "https://slack.com/team_name": "Test Workspace",
+    },
+    ...overrides,
+  };
+}
+
+function mockInstallation(overrides = {}) {
+  return {
+    teamId: "T123",
+    teamName: "Test Workspace",
+    botToken: "enc:xoxb-test-token",
+    botUserId: "B123",
+    ...overrides,
+  };
+}
+
+function createLeanMock(result: any) {
+  return {
+    lean: vi.fn().mockResolvedValue(result),
+  };
+}
+
+describe("Auth Routes - Membership Resolution", () => {
+  let app: ReturnType<typeof createApp>;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+
+    // Setup default Supabase mock
+    mockGetUser.mockResolvedValue({ data: { user: mockSupabaseUser() }, error: null });
+
+    // Setup default InstallationModel mocks - need to return object with .lean()
+    mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation()));
+    mockInstallationFind.mockReturnValue(createLeanMock([mockInstallation()]));
+
+    // Setup default MembershipModel mocks
+    mockMembershipFindOne.mockReturnValue(createLeanMock(null));
+    mockMembershipFindOneAndUpdate.mockResolvedValue({});
+    mockMembershipUpdateOne.mockResolvedValue({});
+
+    app = createApp();
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  describe("POST /api/auth/resolve-workspaces", () => {
+    describe("Slack OIDC path (slackTeamId + slackUserId present)", () => {
+      it("returns connected workspace when installation exists", async () => {
+        mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation()));
+
+        const response = await request(app)
+          .post("/api/auth/resolve-workspaces")
+          .set("Authorization", "Bearer valid-token");
+
+        expect(response.status).toBe(200);
+        expect(response.body.workspaces).toHaveLength(1);
+        expect(response.body.workspaces[0]).toEqual({
+          teamId: "T123",
+          teamName: "Test Workspace",
+          connected: true,
+        });
+        expect(response.body.redirectTo).toBe("/app");
+      });
+
+      it("returns empty workspaces when installation not found", async () => {
+        mockInstallationFindOne.mockReturnValue(createLeanMock(null));
+
+        const response = await request(app)
+          .post("/api/auth/resolve-workspaces")
+          .set("Authorization", "Bearer valid-token");
+
+        expect(response.status).toBe(200);
+        expect(response.body.workspaces).toHaveLength(0);
+        expect(response.body.redirectTo).toBe("/workspace-selector");
+      });
+
+      it("upserts membership record for Slack OIDC path", async () => {
+        mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation()));
+
+        await request(app)
+          .post("/api/auth/resolve-workspaces")
+          .set("Authorization", "Bearer valid-token");
+
+        expect(mockMembershipFindOneAndUpdate).toHaveBeenCalledWith(
+          { supabaseUserId: "supabase-user-123", teamId: "T123" },
+          expect.objectContaining({
+            $set: expect.objectContaining({
+              supabaseUserId: "supabase-user-123",
+              slackUserId: "U123",
+              teamId: "T123",
+              teamName: "Test Workspace",
+              slackUserActive: true,
+            }),
+          }),
+          { upsert: true, new: true }
+        );
+      });
+    });
+
+    describe("Email OTP path (no Slack identity, email present)", () => {
+      beforeEach(() => {
+        mockGetUser.mockResolvedValue({
+          data: {
+            user: mockSupabaseUser({
+              user_metadata: {}, // No Slack identity
+            }),
+          },
+          error: null,
+        });
+      });
+
+      it("returns 403 when email is not verified", async () => {
+        mockGetUser.mockResolvedValue({
+          data: {
+            user: mockSupabaseUser({
+              user_metadata: {},
+              email_confirmed_at: null,
+            }),
+          },
+          error: null,
+        });
+
+        const response = await request(app)
+          .post("/api/auth/resolve-workspaces")
+          .set("Authorization", "Bearer valid-token");
+
+        expect(response.status).toBe(403);
+        expect(response.body.error).toBe("email_unverified");
+      });
+
+      it("looks up user by email across all installations", async () => {
+        mockInstallationFind.mockReturnValue(createLeanMock([
+          mockInstallation({ teamId: "T123", teamName: "Workspace 1" }),
+          mockInstallation({ teamId: "T456", teamName: "Workspace 2" }),
+        ]));
+
+        // First workspace: user found
+        mockLookupByEmail
+          .mockResolvedValueOnce({
+            ok: true,
+            user: { id: "U123", team_id: "T123", deleted: false },
+          })
+          // Second workspace: user not found
+          .mockResolvedValueOnce({
+            ok: true,
+            user: null,
+          });
+
+        const response = await request(app)
+          .post("/api/auth/resolve-workspaces")
+          .set("Authorization", "Bearer valid-token");
+
+        expect(response.status).toBe(200);
+        expect(response.body.workspaces).toHaveLength(1);
+        expect(response.body.workspaces[0].teamId).toBe("T123");
+        expect(mockLookupByEmail).toHaveBeenCalledTimes(2);
+      });
+
+      it("handles users_not_found gracefully (continues to next workspace)", async () => {
+        mockInstallationFind.mockReturnValue(createLeanMock([
+          mockInstallation({ teamId: "T123" }),
+          mockInstallation({ teamId: "T456" }),
+        ]));
+
+        mockLookupByEmail
+          .mockResolvedValueOnce({ ok: true, user: null }) // T123: not found
+          .mockResolvedValueOnce({
+            ok: true,
+            user: { id: "U456", team_id: "T456", deleted: false },
+          }); // T456: found
+
+        const response = await request(app)
+          .post("/api/auth/resolve-workspaces")
+          .set("Authorization", "Bearer valid-token");
+
+        expect(response.status).toBe(200);
+        expect(response.body.workspaces).toHaveLength(1);
+        expect(response.body.workspaces[0].teamId).toBe("T456");
+      });
+
+      it("returns 503 when Slack API is rate limited", async () => {
+        mockInstallationFind.mockReturnValue(createLeanMock([mockInstallation()]));
+
+        const rateLimitError = new Error("rate_limited");
+        (rateLimitError as any).data = { error: "rate_limited", retry_after: 30 };
+        (rateLimitError as any).status = 429;
+        mockLookupByEmail.mockRejectedValue(rateLimitError);
+
+        const response = await request(app)
+          .post("/api/auth/resolve-workspaces")
+          .set("Authorization", "Bearer valid-token");
+
+        expect(response.status).toBe(503);
+        expect(response.body.error).toBe("temporary_unavailable");
+      });
+
+      it("returns 500 when bot token is missing required scopes", async () => {
+        mockInstallationFind.mockReturnValue(createLeanMock([mockInstallation()]));
+
+        const scopeError = new Error("missing_scope");
+        (scopeError as any).data = { error: "missing_scope" };
+        mockLookupByEmail.mockRejectedValue(scopeError);
+
+        const response = await request(app)
+          .post("/api/auth/resolve-workspaces")
+          .set("Authorization", "Bearer valid-token");
+
+        expect(response.status).toBe(500);
+        expect(response.body.error).toBe("configuration_error");
+      });
+
+      it("returns 500 when bot token is revoked", async () => {
+        mockInstallationFind.mockReturnValue(createLeanMock([mockInstallation()]));
+
+        const revokedError = new Error("token_revoked");
+        (revokedError as any).data = { error: "invalid_auth" };
+        mockLookupByEmail.mockRejectedValue(revokedError);
+
+        const response = await request(app)
+          .post("/api/auth/resolve-workspaces")
+          .set("Authorization", "Bearer valid-token");
+
+        expect(response.status).toBe(500);
+        expect(response.body.error).toBe("configuration_error");
+      });
+
+      it("returns 503 when Slack API is unavailable", async () => {
+        mockInstallationFind.mockReturnValue(createLeanMock([mockInstallation()]));
+
+        const outageError = new Error("service_unavailable");
+        (outageError as any).data = { error: "service_unavailable" };
+        (outageError as any).status = 503;
+        mockLookupByEmail.mockRejectedValue(outageError);
+
+        const response = await request(app)
+          .post("/api/auth/resolve-workspaces")
+          .set("Authorization", "Bearer valid-token");
+
+        expect(response.status).toBe(503);
+        expect(response.body.error).toBe("temporary_unavailable");
+      });
+
+      it("skips deactivated users", async () => {
+        mockInstallationFind.mockReturnValue(createLeanMock([mockInstallation()]));
+
+        mockLookupByEmail.mockResolvedValue({
+          ok: true,
+          user: { id: "U123", team_id: "T123", deleted: true }, // deactivated
+        });
+
+        const response = await request(app)
+          .post("/api/auth/resolve-workspaces")
+          .set("Authorization", "Bearer valid-token");
+
+        expect(response.status).toBe(200);
+        expect(response.body.workspaces).toHaveLength(0);
+      });
+
+      it("verifies user belongs to expected team", async () => {
+        mockInstallationFind.mockReturnValue(createLeanMock([mockInstallation({ teamId: "T123" })]));
+
+        // User found but belongs to different team
+        mockLookupByEmail.mockResolvedValue({
+          ok: true,
+          user: { id: "U123", team_id: "T999", deleted: false },
+        });
+
+        const response = await request(app)
+          .post("/api/auth/resolve-workspaces")
+          .set("Authorization", "Bearer valid-token");
+
+        expect(response.status).toBe(200);
+        expect(response.body.workspaces).toHaveLength(0);
+      });
+
+      it("includes partial errors in response when some workspaces fail", async () => {
+        mockInstallationFind.mockReturnValue(createLeanMock([
+          mockInstallation({ teamId: "T123" }),
+          mockInstallation({ teamId: "T456" }),
+        ]));
+
+        // T123: rate limited (retryable)
+        const rateLimitError = new Error("rate_limited");
+        (rateLimitError as any).data = { error: "rate_limited" };
+        // T456: user found
+        mockLookupByEmail
+          .mockRejectedValueOnce(rateLimitError)
+          .mockResolvedValueOnce({
+            ok: true,
+            user: { id: "U456", team_id: "T456", deleted: false },
+          });
+
+        const response = await request(app)
+          .post("/api/auth/resolve-workspaces")
+          .set("Authorization", "Bearer valid-token");
+
+        expect(response.status).toBe(200);
+        expect(response.body.workspaces).toHaveLength(1);
+        expect(response.body.partialErrors).toBeDefined();
+        expect(response.body.partialErrors.length).toBe(1);
+        expect(response.body.partialErrors[0].teamId).toBe("T123");
+        expect(response.body.partialErrors[0].retryable).toBe(true);
+      });
+    });
+
+    describe("Authentication errors", () => {
+      it("returns 401 without token", async () => {
+        const response = await request(app)
+          .post("/api/auth/resolve-workspaces");
+
+        expect(response.status).toBe(401);
+        expect(response.body.error).toBe("unauthorized");
+      });
+
+      it("returns 401 with invalid token", async () => {
+        mockGetUser.mockResolvedValue({ data: { user: null }, error: { message: "invalid token" } });
+
+        const response = await request(app)
+          .post("/api/auth/resolve-workspaces")
+          .set("Authorization", "Bearer invalid-token");
+
+        expect(response.status).toBe(401);
+        expect(response.body.error).toBe("unauthorized");
+      });
+    });
+  });
+
+  describe("POST /api/auth/select-workspace", () => {
+    beforeEach(() => {
+      mockGetUser.mockResolvedValue({
+        data: { user: mockSupabaseUser() },
+        error: null,
+      });
+    });
+
+    describe("Slack OIDC path", () => {
+      it("allows selection when teamId matches Slack identity", async () => {
+        mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation()));
+
+        const response = await request(app)
+          .post("/api/auth/select-workspace")
+          .set("Authorization", "Bearer valid-token")
+          .send({ teamId: "T123" });
+
+        expect(response.status).toBe(200);
+        expect(response.body.redirectTo).toBe("/app");
+        expect(response.body.teamId).toBe("T123");
+      });
+
+      it("rejects selection when teamId does not match Slack identity", async () => {
+        // User has Slack identity for T123, but tries to select T456
+        mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation({ teamId: "T456" })));
+
+        const response = await request(app)
+          .post("/api/auth/select-workspace")
+          .set("Authorization", "Bearer valid-token")
+          .send({ teamId: "T456" });
+
+        expect(response.status).toBe(403);
+        expect(response.body.error).toBe("forbidden");
+      });
+
+      it("updates revalidation timestamp on successful selection", async () => {
+        mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation()));
+        mockMembershipFindOne.mockReturnValue(createLeanMock({
+          _id: "membership-123",
+          slackUserActive: true,
+          lastRevalidatedAt: new Date(),
+        }));
+
+        await request(app)
+          .post("/api/auth/select-workspace")
+          .set("Authorization", "Bearer valid-token")
+          .send({ teamId: "T123" });
+
+        expect(mockMembershipUpdateOne).toHaveBeenCalledWith(
+          { _id: "membership-123" },
+          { $set: { lastRevalidatedAt: expect.any(Date) } }
+        );
+      });
+    });
+
+    describe("Email OTP path", () => {
+      beforeEach(() => {
+        mockGetUser.mockResolvedValue({
+          data: {
+            user: mockSupabaseUser({
+              user_metadata: {}, // No Slack identity
+            }),
+          },
+          error: null,
+        });
+      });
+
+      it("allows selection with fresh cached membership (< 24h)", async () => {
+        mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation()));
+        mockMembershipFindOne.mockReturnValue(createLeanMock({
+          _id: "membership-123",
+          slackUserActive: true,
+          lastRevalidatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000), // 2 hours ago
+        }));
+
+        const response = await request(app)
+          .post("/api/auth/select-workspace")
+          .set("Authorization", "Bearer valid-token")
+          .send({ teamId: "T123" });
+
+        expect(response.status).toBe(200);
+        expect(response.body.redirectTo).toBe("/app");
+      });
+
+      it("triggers revalidation when cached membership is stale (> 24h)", async () => {
+        mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation()));
+        mockMembershipFindOne.mockReturnValue(createLeanMock({
+          _id: "membership-123",
+          slackUserActive: true,
+          lastRevalidatedAt: new Date(Date.now() - 48 * 60 * 60 * 1000), // 48 hours ago
+        }));
+
+        mockLookupByEmail.mockResolvedValue({
+          ok: true,
+          user: { id: "U123", team_id: "T123", deleted: false },
+        });
+
+        const response = await request(app)
+          .post("/api/auth/select-workspace")
+          .set("Authorization", "Bearer valid-token")
+          .send({ teamId: "T123" });
+
+        expect(response.status).toBe(200);
+        expect(mockLookupByEmail).toHaveBeenCalled();
+      });
+
+      it("rejects when cached membership shows inactive user", async () => {
+        mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation()));
+        mockMembershipFindOne.mockReturnValue(createLeanMock({
+          _id: "membership-123",
+          slackUserActive: false, // inactive
+          lastRevalidatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
+        }));
+        // Simulate Slack API returning user_not_found (user was deactivated)
+        const notFoundError = new Error("users_not_found");
+        (notFoundError as any).data = { error: "users_not_found" };
+        mockLookupByEmail.mockRejectedValue(notFoundError);
+
+        const response = await request(app)
+          .post("/api/auth/select-workspace")
+          .set("Authorization", "Bearer valid-token")
+          .send({ teamId: "T123" });
+
+        expect(response.status).toBe(403);
+        expect(response.body.error).toBe("forbidden");
+      });
+
+      it("revalidates against Slack when no cached membership exists", async () => {
+        mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation()));
+        mockMembershipFindOne.mockReturnValue(createLeanMock(null));
+
+        mockLookupByEmail.mockResolvedValue({
+          ok: true,
+          user: { id: "U123", team_id: "T123", deleted: false },
+        });
+
+        const response = await request(app)
+          .post("/api/auth/select-workspace")
+          .set("Authorization", "Bearer valid-token")
+          .send({ teamId: "T123" });
+
+        expect(response.status).toBe(200);
+        expect(mockLookupByEmail).toHaveBeenCalled();
+      });
+
+      it("returns 404 when workspace not connected", async () => {
+        mockInstallationFindOne.mockReturnValue(createLeanMock(null));
+
+        const response = await request(app)
+          .post("/api/auth/select-workspace")
+          .set("Authorization", "Bearer valid-token")
+          .send({ teamId: "T999" });
+
+        expect(response.status).toBe(404);
+        expect(response.body.error).toBe("workspace_not_connected");
+      });
+
+      it("returns 400 when teamId missing", async () => {
+        const response = await request(app)
+          .post("/api/auth/select-workspace")
+          .set("Authorization", "Bearer valid-token")
+          .send({});
+
+        expect(response.status).toBe(400);
+        expect(response.body.error).toBe("bad_request");
+      });
+
+      it("returns 503 when revalidation hits rate limit", async () => {
+        mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation()));
+        mockMembershipFindOne.mockReturnValue(createLeanMock(null));
+
+        const rateLimitError = new Error("rate_limited");
+        (rateLimitError as any).data = { error: "rate_limited" };
+        mockLookupByEmail.mockRejectedValue(rateLimitError);
+
+        const response = await request(app)
+          .post("/api/auth/select-workspace")
+          .set("Authorization", "Bearer valid-token")
+          .send({ teamId: "T123" });
+
+        expect(response.status).toBe(503);
+        expect(response.body.error).toBe("temporary_unavailable");
+      });
+
+      it("returns 500 when revalidation finds missing scopes", async () => {
+        mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation()));
+        mockMembershipFindOne.mockReturnValue(createLeanMock(null));
+
+        const scopeError = new Error("missing_scope");
+        (scopeError as any).data = { error: "missing_scope" };
+        mockLookupByEmail.mockRejectedValue(scopeError);
+
+        const response = await request(app)
+          .post("/api/auth/select-workspace")
+          .set("Authorization", "Bearer valid-token")
+          .send({ teamId: "T123" });
+
+        expect(response.status).toBe(500);
+        expect(response.body.error).toBe("configuration_error");
+      });
+
+      it("returns 403 when revalidation returns users_not_found", async () => {
+        mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation()));
+        mockMembershipFindOne.mockReturnValue(createLeanMock(null));
+
+        const notFoundError = new Error("users_not_found");
+        (notFoundError as any).data = { error: "users_not_found" };
+        mockLookupByEmail.mockRejectedValue(notFoundError);
+
+        const response = await request(app)
+          .post("/api/auth/select-workspace")
+          .set("Authorization", "Bearer valid-token")
+          .send({ teamId: "T123" });
+
+        expect(response.status).toBe(403);
+        expect(response.body.error).toBe("forbidden");
+      });
+    });
+  });
+
+  describe("POST /api/auth/workspace-status", () => {
+    it("returns connected status for Slack OIDC user with installation", async () => {
+      mockGetUser.mockResolvedValue({
+        data: { user: mockSupabaseUser() },
+        error: null,
+      });
+      mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation()));
+
+      const response = await request(app)
+        .post("/api/auth/workspace-status")
+        .set("Authorization", "Bearer valid-token");
+
+      expect(response.status).toBe(200);
+      expect(response.body.connected).toBe(true);
+      expect(response.body.teamId).toBe("T123");
+      expect(response.body.redirectTo).toBe("/workspace-selector");
+    });
+
+    it("returns not connected when no installation", async () => {
+      mockGetUser.mockResolvedValue({
+        data: { user: mockSupabaseUser() },
+        error: null,
+      });
+      mockInstallationFindOne.mockReturnValue(createLeanMock(null));
+
+      const response = await request(app)
+        .post("/api/auth/workspace-status")
+        .set("Authorization", "Bearer valid-token");
+
+      expect(response.status).toBe(200);
+      expect(response.body.connected).toBe(false);
+      expect(response.body.redirectTo).toBe("/connect-workspace");
+    });
+
+    it("returns 400 when Slack identity missing from session", async () => {
+      mockGetUser.mockResolvedValue({
+        data: { user: mockSupabaseUser({ user_metadata: {} }) },
+        error: null,
+      });
+
+      const response = await request(app)
+        .post("/api/auth/workspace-status")
+        .set("Authorization", "Bearer valid-token");
+
+      expect(response.status).toBe(400);
+      expect(response.body.error).toBe("slack_identity_missing");
+    });
+  });
+
+  describe("POST /api/auth/request-access", () => {
+    it("accepts access request for known workspace", async () => {
+      mockGetUser.mockResolvedValue({
+        data: { user: mockSupabaseUser() },
+        error: null,
+      });
+      mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation()));
+
+      const response = await request(app)
+        .post("/api/auth/request-access")
+        .set("Authorization", "Bearer valid-token")
+        .send({ slackTeamId: "T123" });
+
+      expect(response.status).toBe(200);
+      expect(response.body.ok).toBe(true);
+    });
+
+    it("returns 404 for unknown workspace", async () => {
+      mockGetUser.mockResolvedValue({
+        data: { user: mockSupabaseUser() },
+        error: null,
+      });
+      mockInstallationFindOne.mockReturnValue(createLeanMock(null));
+
+      const response = await request(app)
+        .post("/api/auth/request-access")
+        .set("Authorization", "Bearer valid-token")
+        .send({ slackTeamId: "T999" });
+
+      expect(response.status).toBe(404);
+      expect(response.body.error).toBe("workspace_not_found");
+    });
+  });
+});

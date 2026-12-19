@@ -21,7 +21,7 @@
  */
 
 import type { Request, Response, NextFunction } from "express";
-import { newCorrelationId, logger } from "../observability/logger.js";
+import { newCorrelationId, logger } from "../../observability/logger.js";
 
 export interface RequestIdentity {
   teamId: string;

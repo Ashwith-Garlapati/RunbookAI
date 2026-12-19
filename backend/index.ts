@@ -60,10 +60,11 @@ import { CommonEvidenceStore } from "./services/commonEvidenceStore.js";
 import { MongoEvidenceRepository } from "./infrastructure/MongoEvidenceRepository.js";
 import { IncidentAuditHandler, IncidentNotifier } from "./handlers/IncidentTimelineHandler.js";
 import { createSlackClientProvider } from "./slack/slackClientProvider.js";
-import { createIncidentsRouter } from "./api/incidents.routes.js";
-import { createTeamConfigRouter } from "./api/teamConfig.routes.js";
-import { identityMiddleware } from "./api/identity.middleware.js";
-import { createRestAuthenticatorFromEnv } from "./api/identityConfig.js";
+import { createIncidentsRouter } from "./api/routes/incidents.routes.js";
+import { createTeamConfigRouter } from "./api/routes/teamConfig.routes.js";
+import createAuthRouter from "./api/routes/auth.routes.js";
+import { identityMiddleware } from "./api/middleware/identity.middleware.js";
+import { createRestAuthenticatorFromEnv } from "./api/middleware/identityConfig.js";
 import { MongoJobStore } from "./infrastructure/MongoJobStore.js";
 import { IncidentJobModel } from "./models/IncidentOps.model.js";
 import { runIncidentJob, type IncidentJobOp } from "./slack/incidentJobs.js";
@@ -74,6 +75,7 @@ import { IncidentModel } from "./models/Incident.model.js";
 import { InvestigationModel } from "./models/Investigation.model.js";
 import { SlackProcessedEventModel, AuditLogModel } from "./models/IncidentOps.model.js";
 import { ExternalIncidentIdentityModel } from "./models/ExternalIncidentIdentity.model.js";
+import SlackUserWorkspaceMembershipModel from "./models/SlackUserWorkspaceMembership.model.js";
 
 dotenv.config();
 
@@ -116,11 +118,34 @@ const connectDB = async () => {
     });
 }
 
-const expressReceiver = new ExpressReceiver({
-    signingSecret: process.env.SLACK_SIGNING_SECRET || "",
-    clientId: process.env.SLACK_CLIENT_ID || "",
-    clientSecret: process.env.SLACK_CLIENT_SECRET || "",
+// Validate required OAuth config at startup (fail fast)
+  const requiredOAuthVars = [
+    "SLACK_SIGNING_SECRET",
+    "SLACK_CLIENT_ID",
+    "SLACK_CLIENT_SECRET",
+    "SLACK_REDIRECT_URI",
+  ];
+  const missingOAuth = requiredOAuthVars.filter((v) => !process.env[v]);
+  if (missingOAuth.length > 0) {
+    console.error("❌ Missing required Slack OAuth environment variables:", missingOAuth.join(", "));
+    process.exit(1);
+  }
+
+  // TypeScript narrowing after validation
+  const slackSigningSecret = process.env.SLACK_SIGNING_SECRET!;
+  const slackClientId = process.env.SLACK_CLIENT_ID!;
+  const slackClientSecret = process.env.SLACK_CLIENT_SECRET!;
+  const slackRedirectUri = process.env.SLACK_REDIRECT_URI!;
+
+  const expressReceiver = new ExpressReceiver({
+    signingSecret: slackSigningSecret,
+    clientId: slackClientId,
+    clientSecret: slackClientSecret,
     stateSecret: process.env.SLACK_STATE_SECRET || 'runbookai-state-secret',
+    redirectUri: slackRedirectUri,
+    installerOptions: {
+      redirectUriPath: '/slack/oauth_redirect',
+    },
     scopes: [
         'channels:history',
         'channels:read',
@@ -132,7 +157,8 @@ const expressReceiver = new ExpressReceiver({
         'users:read',
         'pins:write',
         'commands',
-        'app_mentions:read'
+        'app_mentions:read',
+        'users:read.email',
     ],
 
     installationStore: {
@@ -371,6 +397,7 @@ const start = async () => {
     await AuditLogModel.ensureIndexes().catch((e) => console.warn("Audit index ensure failed:", e));
     await IncidentJobModel.ensureIndexes().catch((e) => console.warn("Job index ensure failed:", e));
     await ExternalIncidentIdentityModel.ensureIndexes();
+    await SlackUserWorkspaceMembershipModel.ensureIndexes();
     await WorkflowModel.ensureIndexes();
     await ProvisioningLeaseModel.ensureIndexes();
 
@@ -476,6 +503,9 @@ const start = async () => {
       getSlackClient: async (teamId) => (await slackClients.forTeam(teamId)) as unknown as import("./slack/SlackChannelManager.js").ChannelClientLike,
     }));
     app.use("/api/team", identity, createTeamConfigRouter({ membership }));
+
+    // Public auth surface — verifies Supabase JWTs per-request (no gateway middleware)
+    app.use("/api/auth", createAuthRouter());
 
     // Crash recovery BEFORE accepting traffic: reclaim the previous
     // process's leases immediately, then sweep periodically for jobs

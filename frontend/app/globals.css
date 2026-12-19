@@ -1,0 +1,121 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', sans-serif;
+    --font-headline: 'Plus Jakarta Sans', sans-serif;
+    --font-title: 'Inter', sans-serif;
+    --font-body: 'Inter', sans-serif;
+    --font-label: 'Inter', sans-serif;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    @apply bg-light-background dark:bg-dark-background text-light-on-background dark:text-dark-on-background font-body antialiased selection:bg-light-primary-container dark:selection:bg-dark-primary-container selection:text-light-on-primary-container dark:selection:text-dark-on-primary-container transition-colors duration-surface-enter ease-surface-enter;
+  }
+
+  /* Material Symbols font rendering fix */
+  .material-symbols-outlined,
+  .material-symbols-rounded,
+  .material-symbols-sharp,
+  .material-icons {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    line-height: 1 !important;
+    box-sizing: content-box;
+    overflow: hidden;
+    white-space: nowrap;
+    direction: ltr;
+    vertical-align: middle;
+    font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+  }
+}
+
+@layer utilities {
+  /* Restrained entrance & illustration animations */
+  @keyframes panelEnterLeft {
+    from { opacity: 0; transform: translateX(-14px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  @keyframes panelEnterRight {
+    from { opacity: 0; transform: translateX(14px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  @keyframes fadeUpStagger {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes incidentRipple {
+    0%, 100% { transform: scale(1); opacity: 0.45; }
+    50% { transform: scale(1.38); opacity: 0.1; }
+  }
+  @keyframes traceDash {
+    from { stroke-dashoffset: 32; }
+    to { stroke-dashoffset: 0; }
+  }
+  @keyframes subtleFloat {
+    0%, 100% { transform: translateY(0px); }
+    50% { transform: translateY(-4px); }
+  }
+  @keyframes spinLoader {
+    to { transform: rotate(360deg); }
+  }
+
+  .anim-panel-left {
+    animation: panelEnterLeft 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .anim-panel-right {
+    animation: panelEnterRight 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .anim-stagger-1 {
+    animation: fadeUpStagger 420ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
+  }
+  .anim-stagger-2 {
+    animation: fadeUpStagger 420ms cubic-bezier(0.16, 1, 0.3, 1) 150ms both;
+  }
+  .anim-stagger-3 {
+    animation: fadeUpStagger 420ms cubic-bezier(0.16, 1, 0.3, 1) 220ms both;
+  }
+  .svg-incident-pulse {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: incidentRipple 3400ms ease-in-out infinite;
+  }
+  .svg-trace-flow {
+    animation: traceDash 3.6s linear infinite;
+  }
+  .svg-float-slow {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: subtleFloat 6s ease-in-out infinite;
+  }
+  .anim-spin {
+    animation: spinLoader 700ms linear infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .anim-panel-left,
+    .anim-panel-right,
+    .anim-stagger-1,
+    .anim-stagger-2,
+    .anim-stagger-3,
+    .svg-incident-pulse,
+    .svg-trace-flow,
+    .svg-float-slow,
+    .anim-spin {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}

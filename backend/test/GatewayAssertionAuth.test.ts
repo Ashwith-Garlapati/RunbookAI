@@ -15,7 +15,7 @@ import {
   signGatewayAssertion,
   SLACK_TEAM_ID_PATTERN,
   SLACK_USER_ID_PATTERN,
-} from "../api/GatewayAssertionAuthenticator.js";
+} from "../api/middleware/GatewayAssertionAuthenticator.js";
 
 const SECRET = "test-gateway-secret-with-sufficient-entropy";
 const ISSUER = "runbookai-gateway";

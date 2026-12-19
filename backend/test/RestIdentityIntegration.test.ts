@@ -8,9 +8,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import express, { type Request, type Response, type NextFunction } from "express";
 import request from "supertest";
-import { createIncidentsRouter } from "../api/incidents.routes.js";
-import { createTeamConfigRouter } from "../api/teamConfig.routes.js";
-import { identityMiddleware } from "../api/identity.middleware.js";
+import { createIncidentsRouter } from "../api/routes/incidents.routes.js";
+import { createTeamConfigRouter } from "../api/routes/teamConfig.routes.js";
+import { identityMiddleware } from "../api/middleware/identity.middleware.js";
 import type { IncidentCoordinator } from "../domains/incident/IncidentCoordinator.js";
 import type { ChannelClientLike } from "../slack/SlackChannelManager.js";
 import type { ProvisioningResult } from "../domains/incident/IncidentProvisioningWorkflow.js";

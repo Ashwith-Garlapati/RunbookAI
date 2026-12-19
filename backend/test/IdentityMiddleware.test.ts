@@ -26,7 +26,7 @@ import {
   type RequestIdentity,
   NotConfiguredRestAuthenticator,
   type RestAuthenticator
-} from "../api/identity.middleware.js";
+} from "../api/middleware/identity.middleware.js";
 
 function createMockReq(headers: Record<string, string> = {}, path = "/api/incidents"): Request {
   const req = {

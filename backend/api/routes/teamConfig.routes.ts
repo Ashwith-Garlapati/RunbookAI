@@ -8,11 +8,11 @@
 
 import { Router, type Request, type Response } from "express";
 
-import InstallationModel from "../models/Installation.model.js";
-import type { IMembershipResolver } from "../domains/incident/IncidentRepository.js";
-import { MembershipLevel, levelAtLeast } from "../domains/incident/IncidentRoles.js";
-import { newCorrelationId, logger } from "../observability/logger.js";
-import { getRequestIdentity } from "./identity.middleware.js";
+import InstallationModel from "../../models/Installation.model.js";
+import type { IMembershipResolver } from "../../domains/incident/IncidentRepository.js";
+import { MembershipLevel, levelAtLeast } from "../../domains/incident/IncidentRoles.js";
+import { newCorrelationId, logger } from "../../observability/logger.js";
+import { getRequestIdentity } from "../middleware/identity.middleware.js";
 
 export interface TeamConfigApiDeps {
   membership: IMembershipResolver;
