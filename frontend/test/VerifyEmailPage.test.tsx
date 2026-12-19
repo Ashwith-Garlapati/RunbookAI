@@ -301,7 +301,7 @@ describe("VerifyEmailPage", () => {
     });
   });
 
-  it("routes to /connect-workspace when no workspace is eligible", async () => {
+  it("routes to /organization-details when no workspace is eligible", async () => {
     seedPendingEmail();
     fetchMock.mockResolvedValue(jsonResponse(200, { workspaces: [], redirectTo: "/workspace-selector" }));
     renderPage();
@@ -310,7 +310,7 @@ describe("VerifyEmailPage", () => {
     await user.click(screen.getByRole("button", { name: /^verify$/i }));
 
     await waitFor(() => {
-      expect(mockRouterPush).toHaveBeenCalledWith("/connect-workspace");
+      expect(mockRouterPush).toHaveBeenCalledWith("/organization-details");
     });
   });
 
