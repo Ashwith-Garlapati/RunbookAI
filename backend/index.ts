@@ -203,6 +203,9 @@ const connectDB = async () => {
     stateSecret: process.env.SLACK_STATE_SECRET || 'runbookai-state-secret',
     redirectUri: slackRedirectUri,
     installerOptions: {
+      // Disable Bolt's generic install URL. All installations must begin from
+      // the authenticated, workspace-bound launch route below.
+      installPath: "/slack/install-disabled",
       redirectUriPath: "/slack/oauth_redirect",
       stateStore: {
         // Both launch tokens and OAuth state are opaque, short-lived, and
@@ -389,6 +392,12 @@ console.log("✓ ExpressReceiver Initialized (OAuth)");
 // ExpressReceiver always serves the OAuth install/callback routes.
 // Events arrive via Socket Mode when SLACK_APP_TOKEN is set, otherwise via
 // the HTTP receiver (Slack Events API webhook).
+// The former unbound install URL is intentionally disabled. All installs
+// must be initiated from an authenticated RunbookAI workspace context.
+expressReceiver.router.get("/slack/install", (_req, res) => {
+    res.status(410).send("Start Slack installation from your RunbookAI workspace setup.");
+});
+
 // Authenticated users receive a one-time launch link from /api/auth. Visiting
 // it consumes the launch record and invokes Bolt's normal install handler,
 // which sets its browser-bound OAuth state cookie before redirecting to Slack.
