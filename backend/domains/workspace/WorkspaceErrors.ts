@@ -3,7 +3,9 @@ export type WorkspaceErrorCode =
   | "WORKSPACE_NOT_FOUND"
   | "WORKSPACE_ACCESS_DENIED"
   | "WORKSPACE_SLUG_CONFLICT"
-  | "WORKSPACE_PERSISTENCE";
+  | "WORKSPACE_PERSISTENCE"
+  | "WORKSPACE_INVITATION_NOT_FOUND"
+  | "WORKSPACE_INVITATION_CONFLICT";
 
 export class WorkspaceError extends Error {
   readonly code: WorkspaceErrorCode;
@@ -41,6 +43,20 @@ export class WorkspaceSlugConflictError extends WorkspaceError {
   constructor() {
     super("WORKSPACE_SLUG_CONFLICT", "That workspace URL is already in use");
     this.name = "WorkspaceSlugConflictError";
+  }
+}
+
+export class WorkspaceInvitationNotFoundError extends WorkspaceError {
+  constructor() {
+    super("WORKSPACE_INVITATION_NOT_FOUND", "Invitation not found or expired");
+    this.name = "WorkspaceInvitationNotFoundError";
+  }
+}
+
+export class WorkspaceInvitationConflictError extends WorkspaceError {
+  constructor(message = "An active invitation or membership already exists for this email") {
+    super("WORKSPACE_INVITATION_CONFLICT", message);
+    this.name = "WorkspaceInvitationConflictError";
   }
 }
 
