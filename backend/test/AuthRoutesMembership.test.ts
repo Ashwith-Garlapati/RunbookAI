@@ -913,7 +913,11 @@ describe("Auth Routes - Membership Resolution", () => {
   });
 
   describe("POST /api/auth/workspace-integration-status", () => {
-    it("returns the Slack connection for an active workspace member", async () => {
+    it("returns the workspace-linked Slack installation for an email-authenticated member", async () => {
+      mockGetUser.mockResolvedValue({
+        data: { user: mockSupabaseUser({ user_metadata: {} }) },
+        error: null,
+      });
       mockWorkspaceModelFindOne.mockReturnValue(createLeanMock({
         _id: "workspace-123",
         name: "Acme Engineering",
@@ -1013,7 +1017,6 @@ describe("Auth Routes - Membership Resolution", () => {
       expect(mockCreateSlackInstallLaunchUrl).toHaveBeenCalledWith({
         workspaceId: "workspace-123",
         initiatedByUserId: "supabase-user-123",
-        expectedSlackTeamId: "T123",
       });
     });
 
@@ -1029,21 +1032,19 @@ describe("Auth Routes - Membership Resolution", () => {
       expect(mockCreateSlackInstallLaunchUrl).not.toHaveBeenCalled();
     });
 
-    it("rejects a Slack team that is already linked to another RunbookAI workspace", async () => {
-      mockInstallationFindOne
-        .mockReturnValueOnce(createLeanMock(null))
-        .mockReturnValueOnce(createLeanMock(mockInstallation({
-          workspaceId: "another-runbookai-workspace",
-        })));
+    it("does not bind the phase-three install to Slack claims from the sign-in session", async () => {
+      mockInstallationFindOne.mockReturnValue(createLeanMock(null));
 
       const response = await request(app)
         .post("/api/auth/slack/install-launch")
         .set("Authorization", "Bearer valid-token")
         .send({ workspaceId: "workspace-123" });
 
-      expect(response.status).toBe(409);
-      expect(response.body.error).toBe("slack_team_already_linked");
-      expect(mockCreateSlackInstallLaunchUrl).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+      expect(mockCreateSlackInstallLaunchUrl).toHaveBeenCalledWith({
+        workspaceId: "workspace-123",
+        initiatedByUserId: "supabase-user-123",
+      });
     });
 
     it("rejects a workspace that is already linked to Slack", async () => {
