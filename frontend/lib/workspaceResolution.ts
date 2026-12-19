@@ -105,7 +105,7 @@ export async function resolveWorkspaces(accessToken: string): Promise<WorkspaceR
  */
 export function routeForResolution(result: Extract<WorkspaceResolutionResult, { kind: "ok" }>): string {
   if (result.workspaces.length === 0) {
-    return "/connect-workspace";
+    return "/organization-details";
   }
   return result.redirectTo || (result.workspaces.length === 1 ? "/app" : "/workspace-selector");
 }
