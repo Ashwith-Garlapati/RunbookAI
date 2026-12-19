@@ -1,0 +1,121 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+
+const { mockRouterPush, mockRouterReplace, mockAuth } = vi.hoisted(() => ({
+  mockRouterPush: vi.fn(),
+  mockRouterReplace: vi.fn(),
+  mockAuth: {
+    getSession: vi.fn(),
+  },
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    push: mockRouterPush,
+    replace: mockRouterReplace,
+    back: vi.fn(),
+    prefetch: vi.fn(),
+  }),
+}));
+
+vi.mock("@/lib/supabase", () => ({
+  getSupabaseBrowserClient: () => ({ auth: mockAuth }),
+}));
+
+import ConnectWorkspacePage from "../app/connect-workspace/page";
+
+function jsonResponse(status: number, body: unknown) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: () => Promise.resolve(body),
+  };
+}
+
+describe("ConnectWorkspacePage", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuth.getSession.mockResolvedValue({
+      data: {
+        session: {
+          access_token: "test-access-token",
+          user: { id: "supabase-user-123", email: "owner@example.com" },
+        },
+      },
+      error: null,
+    });
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    window.history.replaceState({}, "", "/connect-workspace?workspaceId=workspace-123");
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("redirects to organization details if no RunbookAI workspace id is present", async () => {
+    window.history.replaceState({}, "", "/connect-workspace");
+
+    render(<ConnectWorkspacePage />);
+
+    await waitFor(() => {
+      expect(mockRouterReplace).toHaveBeenCalledWith("/organization-details");
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("loads and displays the server-verified Slack connection for the workspace", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, {
+      workspaceId: "workspace-123",
+      workspaceName: "Acme Engineering",
+      slackConnected: true,
+      slackTeamName: "Acme Slack",
+    }));
+
+    render(<ConnectWorkspacePage />);
+
+    expect(await screen.findByText("Slack connected")).toBeInTheDocument();
+    expect(screen.getByText(/RunbookAI is now connected to Acme Slack/i)).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/api/auth/workspace-integration-status"),
+        expect.objectContaining({
+          method: "POST",
+          headers: expect.objectContaining({
+            Authorization: "Bearer test-access-token",
+          }),
+          body: JSON.stringify({ workspaceId: "workspace-123" }),
+        }),
+      );
+    });
+  });
+
+  it("shows the Slack administrator instructions when the workspace is not connected", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, {
+      workspaceId: "workspace-123",
+      workspaceName: "Acme Engineering",
+      slackConnected: false,
+      slackTeamName: null,
+    }));
+
+    render(<ConnectWorkspacePage />);
+
+    expect(await screen.findByRole("button", { name: /install runbookai for slack/i })).toBeInTheDocument();
+    expect(screen.getByText(/Slack requires a workspace administrator/i)).toBeInTheDocument();
+  });
+
+  it("returns to sign in when the status endpoint rejects the session", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(401, { error: "unauthorized" }));
+
+    render(<ConnectWorkspacePage />);
+
+    await waitFor(() => {
+      expect(mockRouterReplace).toHaveBeenCalledWith("/");
+    });
+  });
+});
