@@ -294,14 +294,18 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
 
       // Check installation (connected workspace) — service role, backend-only
       const installation = await InstallationModel.findOne({ teamId: slackTeamId }).lean();
-      const connected = Boolean(installation?.botToken);
+      const appInstalled = Boolean(installation?.botToken);
+      // An app installation is not the same as a RunbookAI workspace link.
+      // First-time RunbookAI users still need to create their canonical
+      // workspace, even when the Slack app was previously installed manually.
+      const connected = Boolean(appInstalled && installation?.workspaceId);
 
       return res.status(200).json({
         connected,
+        appInstalled,
+        linkedWorkspaceId: installation?.workspaceId ?? null,
         teamId: slackTeamId,
         teamName: installation?.teamName ?? meta["https://slack.com/team_name"] ?? null,
-        // A user with no existing RunbookAI installation must create the
-        // RunbookAI workspace before we can bind the Slack installation to it.
         redirectTo: connected ? "/workspace-selector" : "/organization-details",
       });
     } catch (err) {
