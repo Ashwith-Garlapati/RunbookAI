@@ -249,7 +249,7 @@ export default function OrganizationDetailsPage() {
               </span>
               <div className="flex items-center rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low focus-within:border-light-primary dark:focus-within:border-dark-primary focus-within:ring-1 focus-within:ring-light-primary dark:focus-within:ring-dark-primary">
                 <span className="pl-3.5 font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant whitespace-nowrap">
-                  runbook.ai/
+                  workspace /
                 </span>
                 <input
                   id="workspace-slug"
