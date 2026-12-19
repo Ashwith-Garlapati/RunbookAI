@@ -207,7 +207,7 @@ export default function ConnectWorkspacePage() {
             Bring incident response into Slack.
           </h1>
           <p className="font-body text-body-md sm:text-body-lg text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty">
-            Connect the Slack workspace you signed in with to {workspaceName ?? "your RunbookAI workspace"}. RunbookAI will request the permissions it needs to create incident channels, sync timeline updates, and surface investigation context.
+            Choose the Slack workspace your team uses for incident response and connect it to {workspaceName ?? "your RunbookAI workspace"}. RunbookAI will request the permissions it needs to create incident channels, sync timeline updates, and surface investigation context.
           </p>
         </div>
 
@@ -225,7 +225,7 @@ export default function ConnectWorkspacePage() {
                 <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary shrink-0 mt-0.5">info</span>
                 <span className="font-body text-body-sm flex-1">
                   {slackTeamName
-                    ? `You signed in to ${slackTeamName}.`
+                    ? `RunbookAI is already installed in ${slackTeamName}.`
                     : "Choose the Slack workspace where you want to install RunbookAI."}
                   {" "}Slack app installation is required before you can continue. If your organization restricts app installations, a Slack administrator must approve RunbookAI.
                   {slackAppInstalled
