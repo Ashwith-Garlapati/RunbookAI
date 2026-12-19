@@ -28,7 +28,7 @@ export interface IWorkspaceInvitation {
   updatedAt: Date;
 }
 
-const WorkspaceInvitationSchema = new Schema<IWorkspaceInvitation>(
+const WorkspaceInvitationSchema = new Schema(
   {
     _id: { type: String, default: randomUUID },
     workspaceId: { type: String, required: true, trim: true },
