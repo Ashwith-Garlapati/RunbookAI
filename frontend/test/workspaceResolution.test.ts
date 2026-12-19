@@ -147,9 +147,9 @@ describe("workspaceResolution", () => {
       expect(route).toBe("/workspace-selector");
     });
 
-    it("routes to /connect-workspace when no workspace is eligible", () => {
+    it("routes new users to /organization-details when no workspace is eligible", () => {
       const route = routeForResolution({ kind: "ok", workspaces: [], redirectTo: "/workspace-selector" });
-      expect(route).toBe("/connect-workspace");
+      expect(route).toBe("/organization-details");
     });
 
     it("falls back to workspace count when redirectTo is missing", () => {
