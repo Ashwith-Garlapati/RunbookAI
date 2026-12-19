@@ -655,14 +655,14 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
         workspaceId: normalizedWorkspaceId,
       }).lean();
 
-      // Use the verified Slack OIDC team as the installation target. When the
-      // workspace is not yet linked, check whether that exact Slack team has
-      // already installed RunbookAI elsewhere.
+      // Email-authenticated users choose their Slack workspace later in the
+      // dedicated installation step. When no Slack OIDC identity is present,
+      // report the installation already attached to this RunbookAI workspace.
       const teamInstallation = identitySlackTeamId
         ? workspaceInstallation?.teamId === identitySlackTeamId
           ? workspaceInstallation
           : await InstallationModel.findOne({ teamId: identitySlackTeamId }).lean()
-        : null;
+        : workspaceInstallation;
 
       const slackInstallationConflict = Boolean(
         (teamInstallation?.workspaceId && teamInstallation.workspaceId !== normalizedWorkspaceId) ||
@@ -680,7 +680,7 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
         workspaceId: normalizedWorkspaceId,
         workspaceName: workspace.name,
         slackConnected,
-        slackTeamId: identitySlackTeamId,
+        slackTeamId: identitySlackTeamId ?? workspaceInstallation?.teamId ?? null,
         slackTeamName:
           teamInstallation?.teamName ??
           identitySlackTeamName ??
@@ -750,29 +750,8 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
         });
       }
 
-      // Never trust a team ID supplied by the browser. Derive it from the
-      // verified Supabase user created by the Slack OIDC sign-in flow.
-      const meta = user.user_metadata ?? {};
-      const expectedSlackTeamId =
-        typeof meta["https://slack.com/team_id"] === "string"
-          ? meta["https://slack.com/team_id"]
-          : undefined;
-
-      if (expectedSlackTeamId) {
-        const teamInstallation = await InstallationModel.findOne({
-          teamId: expectedSlackTeamId,
-        }).lean();
-
-        if (
-          teamInstallation?.workspaceId &&
-          teamInstallation.workspaceId !== normalizedWorkspaceId
-        ) {
-          return res.status(409).json({
-            error: "slack_team_already_linked",
-            message: "This Slack workspace is already linked to a different RunbookAI workspace. Sign in to that RunbookAI workspace or contact its Owner.",
-          });
-        }
-      }
+      // Do not bind this installation to a Slack identity from sign-in.
+      // The user chooses the target Slack workspace in this OAuth flow.
 
       if (!dependencies.createSlackInstallLaunchUrl) {
         return res.status(503).json({
@@ -784,7 +763,6 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
       const installUrl = await dependencies.createSlackInstallLaunchUrl({
         workspaceId: normalizedWorkspaceId,
         initiatedByUserId: user.id,
-        ...(expectedSlackTeamId ? { expectedSlackTeamId } : {}),
       });
 
       return res.status(200).json({ installUrl });
