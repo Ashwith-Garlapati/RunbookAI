@@ -12,6 +12,7 @@ export interface ISlackOAuthState {
   kind: SlackOAuthStateKind;
   workspaceId?: string;
   initiatedByUserId?: string;
+  expectedSlackTeamId?: string;
   installOptions?: Record<string, unknown>;
   expiresAt: Date;
 }
@@ -26,6 +27,7 @@ const SlackOAuthStateSchema = new Schema<ISlackOAuthState>(
     },
     workspaceId: { type: String, trim: true },
     initiatedByUserId: { type: String, trim: true },
+    expectedSlackTeamId: { type: String, trim: true },
     installOptions: { type: Schema.Types.Mixed },
     expiresAt: { type: Date, required: true },
   },
