@@ -88,7 +88,7 @@ describe("OrganizationDetailsPage", () => {
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(mockRouterPush).toHaveBeenCalledWith("/connect-workspace");
+      expect(mockRouterPush).toHaveBeenCalledWith("/connect-workspace?workspaceId=workspace-123");
     });
 
     const [url, init] = fetchMock.mock.calls[0];
