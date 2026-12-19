@@ -14,17 +14,9 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import {
-  getBackendUrl,
   resolveWorkspaces,
   routeForResolution,
 } from "@/lib/workspaceResolution";
-
-interface SlackWorkspaceStatus {
-  connected: boolean;
-  teamId: string;
-  teamName: string | null;
-  redirectTo: string;
-}
 
 export default function AuthCallback() {
   const router = useRouter();
@@ -86,57 +78,8 @@ export default function AuthCallback() {
           }
         }
 
-        // The backend derives Slack team identity from the verified Supabase
-        // user. Do not send a team ID from the browser.
-        const workspaceStatusResponse = await fetch(
-          `${getBackendUrl()}/api/auth/workspace-status`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${session.access_token}`,
-            },
-            body: JSON.stringify({}),
-          },
-        );
-
-        const workspaceStatusPayload = (await workspaceStatusResponse
-          .json()
-          .catch(() => ({}))) as Partial<SlackWorkspaceStatus> & {
-            error?: string;
-            message?: string;
-          };
-
-        if (cancelled) return;
-
-        if (workspaceStatusResponse.status === 401) {
-          fail("Your session is no longer valid. Please sign in again.");
-          return;
-        }
-
-        if (workspaceStatusResponse.ok && typeof workspaceStatusPayload.connected === "boolean") {
-          if (!workspaceStatusPayload.connected) {
-            // A Slack app install cannot be associated until a RunbookAI
-            // workspace has been created. The required install step follows
-            // later in workspace onboarding.
-            navigate(workspaceStatusPayload.redirectTo === "/organization-details"
-              ? workspaceStatusPayload.redirectTo
-              : "/organization-details");
-            return;
-          }
-        } else if (
-          workspaceStatusResponse.status !== 400 ||
-          workspaceStatusPayload.error !== "slack_identity_missing"
-        ) {
-          fail(
-            workspaceStatusPayload.message ??
-              "Could not check whether RunbookAI is installed in your Slack workspace. Please try again.",
-          );
-          return;
-        }
-
-        // Existing installation or an email-link callback without Slack OIDC
-        // identity: resolve the user's actual RunbookAI memberships.
+        // Resolve memberships from the verified email identity. First-time users
+        // with no RunbookAI memberships continue to workspace creation.
         const result = await resolveWorkspaces(session.access_token);
 
         if (cancelled) return;
