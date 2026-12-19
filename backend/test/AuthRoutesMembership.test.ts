@@ -849,6 +849,36 @@ describe("Auth Routes - Membership Resolution", () => {
       });
     });
 
+    it("detects when the signed-in Slack team is already linked to a different RunbookAI workspace", async () => {
+      mockWorkspaceModelFindOne.mockReturnValue(createLeanMock({
+        _id: "workspace-123",
+        name: "Acme Engineering",
+        status: "active",
+      }));
+      mockWorkspaceMembershipModelFindOne.mockReturnValue(createLeanMock({
+        role: "owner",
+        status: "active",
+      }));
+      mockInstallationFindOne
+        .mockReturnValueOnce(createLeanMock(null))
+        .mockReturnValueOnce(createLeanMock(mockInstallation({
+          workspaceId: "another-runbookai-workspace",
+        })));
+
+      const response = await request(app)
+        .post("/api/auth/workspace-integration-status")
+        .set("Authorization", "Bearer valid-token")
+        .send({ workspaceId: "workspace-123" });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toMatchObject({
+        slackConnected: false,
+        slackTeamId: "T123",
+        slackAppInstalled: true,
+        slackInstallationConflict: true,
+      });
+    });
+
     it("rejects users who are not members of the requested workspace", async () => {
       mockWorkspaceMembershipModelFindOne.mockReturnValue(createLeanMock(null));
 
