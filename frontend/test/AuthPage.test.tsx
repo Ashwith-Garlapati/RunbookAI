@@ -2,7 +2,7 @@
  * Main authentication page tests.
  *
  * Covers OTP request + navigation to /verify-email, validation, and that the
- * Email OTP is the initial authentication method; Slack is connected during workspace onboarding.
+ * Slack OIDC authenticates the user first; the Slack app is installed separately in onboarding Step 3.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -149,12 +149,35 @@ describe("AuthPage", () => {
     expect(sessionStorage.getItem(PENDING_EMAIL_KEY)).toBeNull();
   });
 
-  it("does not offer Slack sign-in before workspace creation", async () => {
+  it("authenticates the user with Slack OIDC and returns through the auth callback", async () => {
+    const user = userEvent.setup();
     render(<AuthPage />);
 
-    expect(screen.queryByRole("button", { name: /continue with slack/i })).not.toBeInTheDocument();
-    expect(await screen.findByLabelText(/work email/i)).toBeInTheDocument();
-    expect(mockAuth.signInWithOAuth).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: /continue with slack/i }));
+
+    await waitFor(() => {
+      expect(mockAuth.signInWithOAuth).toHaveBeenCalledWith({
+        provider: "slack_oidc",
+        options: { redirectTo: `${window.location.origin}/auth/callback` },
+      });
+    });
+
+    expect(mockAuth.signInWithOtp).not.toHaveBeenCalled();
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it("shows an error when Slack OIDC sign-in cannot be started", async () => {
+    mockAuth.signInWithOAuth.mockResolvedValueOnce({
+      data: {},
+      error: { message: "provider is disabled" },
+    });
+
+    const user = userEvent.setup();
+    render(<AuthPage />);
+
+    await user.click(await screen.findByRole("button", { name: /continue with slack/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/unable to start slack sign-in.*provider is disabled/i);
   });
 
   it("keeps the Microsoft button disabled as Coming Soon", async () => {

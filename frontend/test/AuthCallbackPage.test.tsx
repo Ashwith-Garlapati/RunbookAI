@@ -51,7 +51,7 @@ describe("AuthCallback", () => {
     expect(mockResolveWorkspaces).not.toHaveBeenCalled();
   });
 
-  it("routes a first-time email-authenticated user to workspace creation", async () => {
+  it("routes a first-time Slack-authenticated user to workspace creation", async () => {
     mockResolveWorkspaces.mockResolvedValue({
       kind: "ok",
       workspaces: [],
@@ -67,7 +67,7 @@ describe("AuthCallback", () => {
     expect(mockResolveWorkspaces).toHaveBeenCalledWith("verified-supabase-token");
   });
 
-  it("routes an existing email-authenticated member to their RunbookAI workspace", async () => {
+  it("routes an existing Slack-authenticated member to their RunbookAI workspace", async () => {
     mockResolveWorkspaces.mockResolvedValue({
       kind: "ok",
       workspaces: [{ teamId: "T123", teamName: "Acme Slack", connected: true }],

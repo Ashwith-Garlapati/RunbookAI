@@ -1,11 +1,13 @@
 "use client";
 
 /**
- * Supabase authentication callback handler.
+ * Supabase authentication callback for Slack OIDC and email OTP.
  *
- * Email OTP sign-ins resolve existing RunbookAI memberships through the
- * verified email. First-time users continue to workspace creation. Invitation
- * callbacks return to the token-bound invitation flow without workspace lookup.
+ * Slack OIDC identity claims let the backend resolve the signed-in Slack
+ * workspace directly. Email OTP uses the verified email to resolve memberships.
+ * First-time users continue to workspace creation; Slack app installation is
+ * completed separately in onboarding Step 3. Invitation callbacks return to the
+ * token-bound invitation flow without workspace lookup.
  */
 
 import { useEffect, useState } from "react";
@@ -29,7 +31,7 @@ export default function AuthCallback() {
       setStatus("success");
       setMessage(
         destination === "/organization-details"
-          ? "Slack sign-in complete. Let's create your RunbookAI workspace…"
+          ? "Authentication complete. Let's create your RunbookAI workspace…"
           : "Sign-in complete. Taking you to your workspace…",
       );
       router.replace(destination);
@@ -108,7 +110,7 @@ export default function AuthCallback() {
             : "Failed to resolve workspaces. Please try again.",
         );
       } catch (error) {
-        console.error("Slack authentication callback failed:", error);
+        console.error("Authentication callback failed:", error);
         fail("An unexpected error occurred while completing sign-in. Please try again.");
       }
     };

@@ -15,6 +15,7 @@ export default function AuthPage() {
   const [email, setEmail] = useState("");
   const [emailError, setEmailError] = useState("");
   const [isEmailChecking, setIsEmailChecking] = useState(false);
+  const [loadingSlack, setLoadingSlack] = useState(false);
   const [loadingSso, setLoadingSso] = useState(false);
 
   // Supabase client (created after mount, browser-only)
@@ -30,6 +31,37 @@ export default function AuthPage() {
 
   const showInfo = (message: string, icon = "info") => {
     setInfoBanner({ message, icon });
+  };
+
+  // Authenticate the RunbookAI user with Slack OpenID Connect.
+  // This is deliberately separate from the bot-app installation in onboarding Step 3.
+  const handleSlackSignIn = async () => {
+    if (!supabase) {
+      showInfo("Slack sign-in is not ready yet. Please refresh and try again.", "error");
+      return;
+    }
+    if (loadingSlack) return;
+
+    setLoadingSlack(true);
+    setInfoBanner(null);
+
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "slack_oidc",
+        options: { redirectTo: `${window.location.origin}/auth/callback` },
+      });
+
+      if (error) {
+        console.error("Slack sign-in error:", error);
+        showInfo(`Unable to start Slack sign-in. ${error.message}`, "error");
+        setLoadingSlack(false);
+      }
+    } catch (error) {
+      console.error("Slack sign-in exception:", error);
+      const message = error instanceof Error ? error.message : "Please try again.";
+      showInfo(`Unable to start Slack sign-in. ${message}`, "error");
+      setLoadingSlack(false);
+    }
   };
 
   // Email OTP Request — sends the code, then hands off to /verify-email
@@ -155,6 +187,24 @@ export default function AuthPage() {
 
         {/* Authentication providers (Slack is intentionally connected later in onboarding) */}
         <section aria-label="Authentication providers" className="flex flex-col gap-gutter-sm flex-shrink-0">
+          {/* Primary authentication: Slack OIDC sign-in, not app installation. */}
+          <button
+            id="slack-signin-btn"
+            type="button"
+            onClick={handleSlackSignIn}
+            disabled={loadingSlack}
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:opacity-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary active:scale-[0.99] transition-[opacity,transform,background-color] duration-state-change ease-state-change disabled:opacity-70"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
+              <path d="M5.04 15.14a2.52 2.52 0 11-2.52-2.52h2.52v2.52zm1.27 0a2.52 2.52 0 115.04 0v6.32a2.52 2.52 0 11-5.04 0v-6.32z" fill="#E01E5A" />
+              <path d="M8.83 5.04a2.52 2.52 0 112.52-2.52v2.52H8.83zm0 1.27a2.52 2.52 0 110 5.04H2.52a2.52 2.52 0 110-5.04h6.31z" fill="#36C5F0" />
+              <path d="M18.96 8.83a2.52 2.52 0 112.52 2.52h-2.52V8.83zm-1.27 0a2.52 2.52 0 11-5.04 0V2.52a2.52 2.52 0 115.04 0v6.31z" fill="#2EB67D" />
+              <path d="M15.17 18.96a2.52 2.52 0 11-2.52 2.52v-2.52h2.52zm0-1.27a2.52 2.52 0 110-5.04h6.31a2.52 2.52 0 110 5.04h-6.31z" fill="#ECB22E" />
+            </svg>
+            <span className="font-label text-label-lg whitespace-nowrap">
+              {loadingSlack ? "Connecting to Slack…" : "Continue with Slack"}
+            </span>
+          </button>
           {/* Microsoft - Coming Soon (Disabled) */}
           <button
             type="button"
@@ -179,7 +229,7 @@ export default function AuthPage() {
         <div className="flex items-center gap-3 flex-shrink-0" aria-hidden="true">
           <div className="h-px flex-1 bg-light-outline-variant dark:bg-dark-outline-variant" />
           <span className="font-label text-label-md tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant uppercase">
-            CONTINUE WITH WORK EMAIL
+            OR CONTINUE WITH WORK EMAIL
           </span>
           <div className="h-px flex-1 bg-light-outline-variant dark:bg-dark-outline-variant" />
         </div>
