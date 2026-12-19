@@ -184,48 +184,49 @@ function createAuthRouter(): Router {
    * by MongoWorkspaceRepository.
    */
   router.post("/create-workspace", async (req, res) => {
-    const user = await verifyUser(req);
-    if (!user) {
-      return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
-    }
+    try {
+      const user = await verifyUser(req);
+      if (!user) {
+        return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
+      }
 
-    const body = req.body as Record<string, unknown> | undefined;
-    if (
-      !body ||
-      typeof body.name !== "string" ||
-      typeof body.slug !== "string"
-    ) {
-      return res.status(400).json({
-        error: "bad_request",
-        message: "Workspace name and URL slug are required",
-      });
-    }
-
-    const rawDetails = body.organizationDetails;
-    if (
-      rawDetails !== undefined &&
-      (rawDetails === null || typeof rawDetails !== "object" || Array.isArray(rawDetails))
-    ) {
-      return res.status(400).json({
-        error: "bad_request",
-        message: "Organization details must be an object",
-      });
-    }
-
-    const details = (rawDetails ?? {}) as Record<string, unknown>;
-    for (const field of ["website", "industry", "companySize"] as const) {
-      if (details[field] !== undefined && typeof details[field] !== "string") {
+      const body = req.body as Record<string, unknown> | undefined;
+      if (
+        !body ||
+        typeof body.name !== "string" ||
+        typeof body.slug !== "string"
+      ) {
         return res.status(400).json({
           error: "bad_request",
-          message: `Organization detail "${field}" must be a string`,
+          message: "Workspace name and URL slug are required",
         });
       }
-    }
 
-    try {
+      const rawDetails = body.organizationDetails;
+      if (
+        rawDetails !== undefined &&
+        (rawDetails === null || typeof rawDetails !== "object" || Array.isArray(rawDetails))
+      ) {
+        return res.status(400).json({
+          error: "bad_request",
+          message: "Organization details must be an object",
+        });
+      }
+
+      const details = (rawDetails ?? {}) as Record<string, unknown>;
+      for (const field of ["website", "industry", "companySize"] as const) {
+        if (details[field] !== undefined && typeof details[field] !== "string") {
+          return res.status(400).json({
+            error: "bad_request",
+            message: `Organization detail "${field}" must be a string`,
+          });
+        }
+      }
+
       const workspace = await workspaceService.createWorkspace({
         name: body.name,
         slug: body.slug,
+        // The creator is always the verified Supabase user, never request data.
         createdByUserId: user.id,
         organizationDetails: {
           ...(typeof details.website === "string" ? { website: details.website } : {}),
