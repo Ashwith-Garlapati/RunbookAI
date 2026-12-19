@@ -27,7 +27,7 @@ const OrganizationDetailsSchema = new Schema<WorkspaceOrganizationDetails>(
   { _id: false, id: false },
 );
 
-const WorkspaceSchema = new Schema<IWorkspace>(
+const WorkspaceSchema = new Schema(
   {
     _id: { type: String, default: randomUUID },
     name: {
