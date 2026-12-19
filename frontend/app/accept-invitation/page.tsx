@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import { getBackendUrl } from "@/lib/workspaceResolution";
 
@@ -137,7 +137,7 @@ export default function AcceptInvitationPage() {
     }
   };
 
-  const verifyEmailCode = async (event: React.FormEvent<HTMLFormElement>) => {
+  const verifyEmailCode = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!invitation || !token || verifyingCode) return;
     const normalizedCode = emailCode.trim();

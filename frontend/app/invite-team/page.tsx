@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { WorkspaceOnboardingShell } from "@/components/WorkspaceOnboardingShell";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
