@@ -3,8 +3,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { AuthShell, useAuthTheme } from "@/components/AuthShell";
-import { getSupabaseBrowserClient } from "@/lib/supabase";
-import { getBackendUrl } from "@/lib/workspaceResolution";
+import {
+  PENDING_WORKSPACE_DETAILS_KEY,
+  PENDING_WORKSPACE_ID_KEY,
+  type PendingWorkspaceDetails,
+} from "@/lib/workspaceResolution";
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const COMPANY_SIZES = [
@@ -30,8 +33,7 @@ export default function OrganizationDetailsPage() {
   const router = useRouter();
   const { mounted, theme, toggleTheme } = useAuthTheme();
 
-  const [accessToken, setAccessToken] = useState<string | null>(null);
-  const [checkingSession, setCheckingSession] = useState(true);
+  const [loadingDraft, setLoadingDraft] = useState(true);
   const [workspaceName, setWorkspaceName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugEdited, setSlugEdited] = useState(false);
@@ -42,37 +44,30 @@ export default function OrganizationDetailsPage() {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
-
-    const loadSession = async () => {
-      try {
-        const supabase = getSupabaseBrowserClient();
-        const {
-          data: { session },
-          error: sessionError,
-        } = await supabase.auth.getSession();
-
-        if (cancelled) return;
-
-        if (sessionError || !session?.access_token) {
-          router.replace("/");
-          return;
+    try {
+      const rawDraft = sessionStorage.getItem(PENDING_WORKSPACE_DETAILS_KEY);
+      if (rawDraft) {
+        const draft = JSON.parse(rawDraft) as Partial<PendingWorkspaceDetails>;
+        if (typeof draft.name === "string") {
+          setWorkspaceName(draft.name);
+          if (typeof draft.slug === "string") {
+            setSlug(draft.slug);
+            setSlugEdited(draft.slug !== makeSlug(draft.name));
+          }
         }
-
-        setAccessToken(session.access_token);
-      } catch (loadError) {
-        console.error("Organization onboarding session check failed:", loadError);
-        if (!cancelled) router.replace("/");
-      } finally {
-        if (!cancelled) setCheckingSession(false);
+        if (draft.organizationDetails && typeof draft.organizationDetails === "object") {
+          setWebsite(typeof draft.organizationDetails.website === "string" ? draft.organizationDetails.website : "");
+          setIndustry(typeof draft.organizationDetails.industry === "string" ? draft.organizationDetails.industry : "");
+          setCompanySize(typeof draft.organizationDetails.companySize === "string" ? draft.organizationDetails.companySize : "");
+        }
       }
-    };
+    } catch (draftError) {
+      console.warn("Could not restore organization onboarding draft:", draftError);
+    } finally {
+      setLoadingDraft(false);
+    }
+  }, []);
 
-    void loadSession();
-    return () => {
-      cancelled = true;
-    };
-  }, [router]);
 
   const handleWorkspaceNameChange = (value: string) => {
     setWorkspaceName(value);
@@ -131,61 +126,26 @@ export default function OrganizationDetailsPage() {
       return;
     }
 
-    if (!accessToken) {
-      router.replace("/");
-      return;
-    }
+    const draft: PendingWorkspaceDetails = {
+      name: normalizedName,
+      slug: normalizedSlug,
+      organizationDetails: {
+        ...(normalizedWebsite ? { website: normalizedWebsite } : {}),
+        ...(normalizedIndustry ? { industry: normalizedIndustry } : {}),
+        ...(companySize ? { companySize } : {}),
+      },
+    };
 
     setSaving(true);
-
     try {
-      const response = await fetch(`${getBackendUrl()}/api/auth/create-workspace`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          name: normalizedName,
-          slug: normalizedSlug,
-          organizationDetails: {
-            ...(normalizedWebsite ? { website: normalizedWebsite } : {}),
-            ...(normalizedIndustry ? { industry: normalizedIndustry } : {}),
-            ...(companySize ? { companySize } : {}),
-          },
-        }),
-      });
-
-      const payload = (await response.json().catch(() => ({}))) as {
-        message?: string;
-        workspace?: { id?: string; name?: string; slug?: string };
-      };
-
-      if (response.status === 401) {
-        router.replace("/");
-        return;
-      }
-
-      if (response.status === 409) {
-        setError("That workspace URL is already in use. Choose a different URL.");
-        return;
-      }
-
-      if (!response.ok) {
-        setError(payload.message ?? "We couldn't save your organization details. Please try again.");
-        return;
-      }
-
-      const createdWorkspaceId = payload.workspace?.id;
-      if (!createdWorkspaceId) {
-        setError("Workspace was created, but its identifier was missing from the response. Please refresh and check your workspaces.");
-        return;
-      }
-
-      router.push(`/connect-workspace?workspaceId=${encodeURIComponent(createdWorkspaceId)}`);
-    } catch (submitError) {
-      console.error("Organization details submission failed:", submitError);
-      setError("Unable to reach RunbookAI. Check your connection and try again.");
+      // This is only a browser-session draft. The backend workspace is created
+      // later, after Slack authentication establishes a trusted owner identity.
+      sessionStorage.setItem(PENDING_WORKSPACE_DETAILS_KEY, JSON.stringify(draft));
+      sessionStorage.removeItem(PENDING_WORKSPACE_ID_KEY);
+      router.push("/connect-workspace");
+    } catch (storageError) {
+      console.error("Organization details draft could not be saved:", storageError);
+      setError("Your browser could not save this setup step. Enable session storage and try again.");
     } finally {
       setSaving(false);
     }
@@ -203,12 +163,12 @@ export default function OrganizationDetailsPage() {
             </span>
             <span className="h-px flex-1 bg-light-outline-variant dark:bg-dark-outline-variant" />
             <span className="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              01 / 03
+              01 / 05
             </span>
           </div>
 
           <div className="h-1.5 rounded-full overflow-hidden bg-light-surface-container-high dark:bg-dark-surface-container-high">
-            <div className="h-full w-1/3 rounded-full bg-light-primary dark:bg-dark-primary" />
+            <div className="h-full w-1/5 rounded-full bg-light-primary dark:bg-dark-primary" />
           </div>
 
           <header className="flex flex-col gap-2 pt-2">
@@ -221,7 +181,7 @@ export default function OrganizationDetailsPage() {
           </header>
         </div>
 
-        {checkingSession ? (
+        {loadingDraft ? (
           <div className="flex items-center justify-center py-10" role="status" aria-label="Checking your session">
             <span className="w-7 h-7 rounded-full border-2 border-light-primary dark:border-dark-primary border-t-transparent anim-spin" aria-hidden="true" />
           </div>
@@ -336,20 +296,20 @@ export default function OrganizationDetailsPage() {
 
             <button
               type="submit"
-              disabled={saving || checkingSession || !accessToken}
+              disabled={saving || loadingDraft}
               className="w-full inline-flex items-center justify-center gap-2 px-gutter-lg py-3 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:opacity-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary disabled:opacity-60 transition-opacity"
             >
               {saving && (
                 <span className="w-4 h-4 rounded-full border-2 border-light-on-primary dark:border-dark-on-primary border-t-transparent anim-spin" aria-hidden="true" />
               )}
               <span className="font-label text-label-lg">
-                {saving ? "Saving workspace…" : "Continue to connect Slack"}
+                {saving ? "Saving details…" : "Continue to Slack connection"}
               </span>
               {!saving && <span className="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>}
             </button>
 
             <p className="text-center font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              You can invite teammates after connecting Slack.
+              You will authenticate with Slack and connect the RunbookAI app in the next step.
             </p>
           </form>
         )}

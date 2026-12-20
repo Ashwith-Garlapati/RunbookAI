@@ -73,6 +73,14 @@ export default function AuthCallback() {
               navigate(`${nextUrl.pathname}${nextUrl.search}`);
               return;
             }
+            if (
+              nextUrl.origin === window.location.origin &&
+              nextUrl.pathname === "/connect-workspace" &&
+              !nextUrl.search
+            ) {
+              navigate("/connect-workspace");
+              return;
+            }
           } catch {
             // Fall through to the normal verified workspace-resolution path.
           }

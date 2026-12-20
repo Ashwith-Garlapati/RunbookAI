@@ -15,7 +15,6 @@ export default function AuthPage() {
   const [email, setEmail] = useState("");
   const [emailError, setEmailError] = useState("");
   const [isEmailChecking, setIsEmailChecking] = useState(false);
-  const [loadingSlack, setLoadingSlack] = useState(false);
   const [loadingSso, setLoadingSso] = useState(false);
 
   // Supabase client (created after mount, browser-only)
@@ -33,35 +32,10 @@ export default function AuthPage() {
     setInfoBanner({ message, icon });
   };
 
-  // Authenticate the RunbookAI user with Slack OpenID Connect.
-  // This is deliberately separate from the bot-app installation in onboarding Step 3.
-  const handleSlackSignIn = async () => {
-    if (!supabase) {
-      showInfo("Slack sign-in is not ready yet. Please refresh and try again.", "error");
-      return;
-    }
-    if (loadingSlack) return;
-
-    setLoadingSlack(true);
-    setInfoBanner(null);
-
-    try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: "slack_oidc",
-        options: { redirectTo: `${window.location.origin}/auth/callback` },
-      });
-
-      if (error) {
-        console.error("Slack sign-in error:", error);
-        showInfo(`Unable to start Slack sign-in. ${error.message}`, "error");
-        setLoadingSlack(false);
-      }
-    } catch (error) {
-      console.error("Slack sign-in exception:", error);
-      const message = error instanceof Error ? error.message : "Please try again.";
-      showInfo(`Unable to start Slack sign-in. ${message}`, "error");
-      setLoadingSlack(false);
-    }
+  // Start workspace onboarding. Slack authentication is deliberately deferred
+  // until the dedicated Slack connection step after organization details.
+  const handleStartWorkspaceCreation = () => {
+    router.push("/organization-details");
   };
 
   // Email OTP Request — sends the code, then hands off to /verify-email
@@ -191,8 +165,7 @@ export default function AuthPage() {
           <button
             id="slack-signin-btn"
             type="button"
-            onClick={handleSlackSignIn}
-            disabled={loadingSlack}
+            onClick={handleStartWorkspaceCreation}
             className="w-full inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-md bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:opacity-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary dark:focus-visible:outline-dark-primary active:scale-[0.99] transition-[opacity,transform,background-color] duration-state-change ease-state-change disabled:opacity-70"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
@@ -202,7 +175,7 @@ export default function AuthPage() {
               <path d="M15.17 18.96a2.52 2.52 0 11-2.52 2.52v-2.52h2.52zm0-1.27a2.52 2.52 0 110-5.04h6.31a2.52 2.52 0 110 5.04h-6.31z" fill="#ECB22E" />
             </svg>
             <span className="font-label text-label-lg whitespace-nowrap">
-              {loadingSlack ? "Connecting to Slack…" : "Continue with Slack"}
+              Continue with Slack
             </span>
           </button>
           {/* Microsoft - Coming Soon (Disabled) */}

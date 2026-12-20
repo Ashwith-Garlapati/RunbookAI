@@ -39,6 +39,21 @@ export function getBackendUrl(): string {
 /** sessionStorage key holding the email awaiting OTP verification. */
 export const PENDING_EMAIL_KEY = "runbookai-pending-email";
 
+/** Session-only draft collected before the user authenticates with Slack. */
+export const PENDING_WORKSPACE_DETAILS_KEY = "runbookai-pending-workspace-details";
+export const PENDING_WORKSPACE_ID_KEY = "runbookai-pending-workspace-id";
+
+export interface PendingWorkspaceDetails {
+  name: string;
+  slug: string;
+  organizationDetails: {
+    website?: string;
+    industry?: string;
+    companySize?: string;
+  };
+}
+
+
 /**
  * Resolve eligible workspaces for the authenticated user.
  * Requires a valid Supabase access token; the backend does the rest.
