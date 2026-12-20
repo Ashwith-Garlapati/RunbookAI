@@ -31,9 +31,16 @@ export type WorkspaceResolutionResult =
   | { kind: "configuration"; message: string }
   | { kind: "network"; message: string };
 
-/** Backend base URL from env, with localhost fallback for development. */
+/**
+ * Backend base URL from env.
+ *
+ * The local RunbookAI backend dev server runs on port 4000. Keep the URL
+ * configurable for tunnels and deployed environments, but do not silently
+ * send browser API requests to the Next.js frontend port.
+ */
 export function getBackendUrl(): string {
-  return process.env.NEXT_PUBLIC_BACKEND_URL ?? "http://localhost:3000";
+  const configuredUrl = process.env.NEXT_PUBLIC_BACKEND_URL?.trim();
+  return (configuredUrl || "http://localhost:4000").replace(/\/+$/, "");
 }
 
 /** sessionStorage key holding the email awaiting OTP verification. */
