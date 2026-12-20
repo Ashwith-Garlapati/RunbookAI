@@ -24,6 +24,19 @@ describe("workspaceResolution", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  describe("getBackendUrl", () => {
+    it("uses the local backend port when no public backend URL is configured", () => {
+      vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "");
+      expect(getBackendUrl()).toBe("http://localhost:4000");
+    });
+
+    it("uses and normalizes a configured backend URL", () => {
+      vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", " https://api.example.test/ ");
+      expect(getBackendUrl()).toBe("https://api.example.test");
+    });
   });
 
   describe("resolveWorkspaces", () => {
