@@ -114,7 +114,8 @@ export default function WorkspaceReadyPage() {
                 Open workspace dashboard
                 <span aria-hidden="true" className="material-symbols-outlined text-[18px]">arrow_forward</span>
               </a>
-            )}\n            {workspace?.slackConnected && workspace.slackTeamId && (
+            )}
+            {workspace?.slackConnected && workspace.slackTeamId && (
               <a
                 href={`https://app.slack.com/client/${encodeURIComponent(workspace.slackTeamId)}`}
                 target="_blank"
