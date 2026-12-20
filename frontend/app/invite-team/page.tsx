@@ -106,7 +106,11 @@ export default function InviteTeamPage() {
         setInvitations(payload.invitations ?? []);
       } catch (loadError) {
         console.error("Workspace invitations failed to load:", loadError);
-        if (!cancelled) setError("Unable to load team invitations. Check your connection and try again.");
+        if (!cancelled) {
+          setError(
+            `Could not reach the RunbookAI backend at ${getBackendUrl()}. Confirm the backend is running and NEXT_PUBLIC_BACKEND_URL points to it.`,
+          );
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
