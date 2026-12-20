@@ -1220,6 +1220,18 @@ describe("Auth Routes - Membership Resolution", () => {
 
   describe("Workspace invitation endpoints", () => {
     it("returns matching Slack members and excludes the inviter, existing members, pending invitees, bots, and deleted users", async () => {
+      mockInvitationList.mockResolvedValueOnce([{
+        id: "pending-new-member",
+        workspaceId: "workspace-123",
+        email: "new.pending@example.com",
+        role: "member",
+        invitedByUserId: "supabase-user-123",
+        status: "pending",
+        expiresAt: new Date("2027-01-01T00:00:00.000Z"),
+        createdAt: new Date("2026-12-20T00:00:00.000Z"),
+        updatedAt: new Date("2026-12-20T00:00:00.000Z"),
+      }]);
+
       const response = await request(app)
         .get("/api/auth/workspaces/workspace-123/slack-members")
         .query({ q: "new" })
