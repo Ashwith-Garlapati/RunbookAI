@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import OrganizationDetailsPage from "../app/organization-details/page";
+import {
+  PENDING_WORKSPACE_DETAILS_KEY,
+  PENDING_WORKSPACE_ID_KEY,
+} from "../lib/workspaceResolution";
 
-const { mockRouterPush, mockRouterReplace, mockAuth } = vi.hoisted(() => ({
+const { mockRouterPush, mockRouterReplace } = vi.hoisted(() => ({
   mockRouterPush: vi.fn(),
   mockRouterReplace: vi.fn(),
-  mockAuth: {
-    getSession: vi.fn(),
-  },
 }));
 
 vi.mock("next/navigation", () => ({
@@ -19,64 +21,31 @@ vi.mock("next/navigation", () => ({
   }),
 }));
 
-vi.mock("@/lib/supabase", () => ({
-  getSupabaseBrowserClient: () => ({ auth: mockAuth }),
-}));
-
-import OrganizationDetailsPage from "../app/organization-details/page";
-
-function jsonResponse(status: number, body: unknown) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: () => Promise.resolve(body),
-  };
-}
-
 describe("OrganizationDetailsPage", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockAuth.getSession.mockResolvedValue({
-      data: {
-        session: {
-          access_token: "test-access-token",
-          user: { id: "supabase-user-123", email: "owner@example.com" },
-        },
-      },
-      error: null,
-    });
+    sessionStorage.clear();
     fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
   });
 
   afterEach(() => {
     cleanup();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
   });
 
-  it("redirects to sign in when there is no authenticated Supabase session", async () => {
-    mockAuth.getSession.mockResolvedValue({
-      data: { session: null },
-      error: null,
-    });
-
+  it("allows the user to enter organization details before Slack authentication", async () => {
     render(<OrganizationDetailsPage />);
 
-    await waitFor(() => {
-      expect(mockRouterReplace).toHaveBeenCalledWith("/");
-    });
+    expect(await screen.findByLabelText(/workspace name/i)).toBeInTheDocument();
+    expect(mockRouterReplace).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("submits organization details with the Supabase token and moves to Slack setup", async () => {
-    fetchMock.mockResolvedValue(
-      jsonResponse(201, {
-        workspace: { id: "workspace-123", name: "Acme Engineering", slug: "acme-engineering" },
-      }),
-    );
-
+  it("saves organization details as a session draft and moves to Slack connection without creating a workspace", async () => {
     const user = userEvent.setup();
     render(<OrganizationDetailsPage />);
 
@@ -84,20 +53,15 @@ describe("OrganizationDetailsPage", () => {
     await user.type(screen.getByLabelText(/company website/i), "https://acme.example");
     await user.type(screen.getByLabelText(/^industry/i), "Software");
     await user.selectOptions(screen.getByLabelText(/company size/i), "51-200 employees");
-    await user.click(screen.getByRole("button", { name: /continue to connect slack/i }));
+    await user.click(screen.getByRole("button", { name: /continue to slack connection/i }));
 
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(mockRouterPush).toHaveBeenCalledWith("/connect-workspace?workspaceId=workspace-123");
+      expect(mockRouterPush).toHaveBeenCalledWith("/connect-workspace");
     });
 
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toContain("/api/auth/create-workspace");
-    expect(init.method).toBe("POST");
-    expect(init.headers.Authorization).toBe("Bearer test-access-token");
-
-    const body = JSON.parse(init.body);
-    expect(body).toEqual({
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(PENDING_WORKSPACE_ID_KEY)).toBeNull();
+    expect(JSON.parse(sessionStorage.getItem(PENDING_WORKSPACE_DETAILS_KEY) ?? "null")).toEqual({
       name: "Acme Engineering",
       slug: "acme-engineering",
       organizationDetails: {
@@ -106,25 +70,28 @@ describe("OrganizationDetailsPage", () => {
         companySize: "51-200 employees",
       },
     });
-    expect(body).not.toHaveProperty("createdByUserId");
   });
 
-  it("shows a helpful error when the workspace URL is already taken", async () => {
-    fetchMock.mockResolvedValue(
-      jsonResponse(409, { error: "WORKSPACE_SLUG_CONFLICT", message: "That workspace URL is already in use" }),
-    );
+  it("restores a previously saved organization draft", async () => {
+    sessionStorage.setItem(PENDING_WORKSPACE_DETAILS_KEY, JSON.stringify({
+      name: "Northstar Engineering",
+      slug: "northstar-engineering",
+      organizationDetails: {
+        website: "https://northstar.example",
+        industry: "Technology",
+        companySize: "51-200 employees",
+      },
+    }));
 
-    const user = userEvent.setup();
     render(<OrganizationDetailsPage />);
 
-    await user.type(await screen.findByLabelText(/workspace name/i), "Acme Engineering");
-    await user.click(screen.getByRole("button", { name: /continue to connect slack/i }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(/url is already in use/i);
-    expect(mockRouterPush).not.toHaveBeenCalled();
+    expect(await screen.findByLabelText(/workspace name/i)).toHaveValue("Northstar Engineering");
+    expect(screen.getByLabelText(/company website/i)).toHaveValue("https://northstar.example");
+    expect(screen.getByLabelText(/^industry/i)).toHaveValue("Technology");
+    expect(screen.getByLabelText(/company size/i)).toHaveValue("51-200 employees");
   });
 
-  it("validates the workspace slug before sending the request", async () => {
+  it("validates the workspace slug before saving the draft", async () => {
     const user = userEvent.setup();
     render(<OrganizationDetailsPage />);
 
@@ -132,24 +99,24 @@ describe("OrganizationDetailsPage", () => {
     const slugInput = screen.getByLabelText(/workspace url/i);
     await user.clear(slugInput);
     await user.type(slugInput, "acme--engineering");
-    await user.click(screen.getByRole("button", { name: /continue to connect slack/i }));
+    await user.click(screen.getByRole("button", { name: /continue to slack connection/i }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/lowercase letters or numbers/i);
+    expect(mockRouterPush).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(PENDING_WORKSPACE_DETAILS_KEY)).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("returns to sign in when the create-workspace endpoint rejects the session", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(401, { error: "unauthorized" }));
-
+  it("validates the website URL before saving the draft", async () => {
     const user = userEvent.setup();
     render(<OrganizationDetailsPage />);
 
     await user.type(await screen.findByLabelText(/workspace name/i), "Acme Engineering");
-    await user.click(screen.getByRole("button", { name: /continue to connect slack/i }));
+    await user.type(screen.getByLabelText(/company website/i), "javascript:alert(1)");
+    await user.click(screen.getByRole("button", { name: /continue to slack connection/i }));
 
-    await waitFor(() => {
-      expect(mockRouterReplace).toHaveBeenCalledWith("/");
-    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(/valid website url/i);
     expect(mockRouterPush).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(PENDING_WORKSPACE_DETAILS_KEY)).toBeNull();
   });
 });
