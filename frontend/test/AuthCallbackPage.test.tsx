@@ -51,6 +51,17 @@ describe("AuthCallback", () => {
     expect(mockResolveWorkspaces).not.toHaveBeenCalled();
   });
 
+  it("returns to the Slack connection step after Slack OIDC authentication when requested", async () => {
+    window.history.replaceState({}, "", "/auth/callback?next=%2Fconnect-workspace");
+
+    render(<AuthCallback />);
+
+    await waitFor(() => {
+      expect(mockRouterReplace).toHaveBeenCalledWith("/connect-workspace");
+    });
+    expect(mockResolveWorkspaces).not.toHaveBeenCalled();
+  });
+
   it("routes a first-time Slack-authenticated user to workspace creation", async () => {
     mockResolveWorkspaces.mockResolvedValue({
       kind: "ok",
