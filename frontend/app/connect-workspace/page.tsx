@@ -92,34 +92,18 @@ export default function ConnectWorkspacePage() {
 
     try {
       const supabase = getSupabaseBrowserClient();
-      const {
-        data: { session },
-        error: sessionError,
-      } = await supabase.auth.getSession();
-
-      if (sessionError) throw sessionError;
-
       const redirectTo = `${window.location.origin}/auth/callback?next=%2Fconnect-workspace`;
-      const authApi = supabase.auth as typeof supabase.auth & {
-        linkIdentity?: (credentials: {
-          provider: "slack_oidc";
-          options: { redirectTo: string };
-        }) => Promise<{ error: { message: string } | null }>;
-      };
 
-      // If the person arrived via email OTP, link Slack to that same RunbookAI
-      // account. New users sign in with Slack at this step.
-      const result = session?.access_token && authApi.linkIdentity
-        ? await authApi.linkIdentity({
-            provider: "slack_oidc",
-            options: { redirectTo },
-          })
-        : await supabase.auth.signInWithOAuth({
-            provider: "slack_oidc",
-            options: { redirectTo },
-          });
+      // Slack is the authentication provider for this onboarding step. Start a
+      // fresh OAuth sign-in even when an older Supabase session exists; do not
+      // call linkIdentity(), which requires Supabase manual identity linking to
+      // be enabled and is not part of this onboarding flow.
+      const { error: oauthError } = await supabase.auth.signInWithOAuth({
+        provider: "slack_oidc",
+        options: { redirectTo },
+      });
 
-      if (result.error) throw result.error;
+      if (oauthError) throw oauthError;
     } catch (authError) {
       console.error("Slack authentication could not be started:", authError);
       const message = authError instanceof Error ? authError.message : "Please try again.";
