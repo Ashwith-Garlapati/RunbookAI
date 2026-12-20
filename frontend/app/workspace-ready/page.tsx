@@ -106,7 +106,15 @@ export default function WorkspaceReadyPage() {
                 ? "Your invitation has been accepted and your assigned workspace role is active."
                 : "Your RunbookAI workspace has been created and its Slack connection is verified. You can invite teammates later whenever you're ready."}
             </p>
-            {workspaceId && (\n              <a\n                href={`/app?workspaceId=${encodeURIComponent(workspaceId)}`}\n                className="inline-flex items-center justify-center gap-2 px-gutter-lg py-2.5 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md"\n              >\n                Open workspace dashboard\n                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">arrow_forward</span>\n              </a>\n            )}\n            {workspace?.slackConnected && workspace.slackTeamId && (
+            {workspaceId && (
+              <a
+                href={`/app?workspaceId=${encodeURIComponent(workspaceId)}`}
+                className="inline-flex items-center justify-center gap-2 px-gutter-lg py-2.5 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-label-md"
+              >
+                Open workspace dashboard
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">arrow_forward</span>
+              </a>
+            )}\n            {workspace?.slackConnected && workspace.slackTeamId && (
               <a
                 href={`https://app.slack.com/client/${encodeURIComponent(workspace.slackTeamId)}`}
                 target="_blank"
