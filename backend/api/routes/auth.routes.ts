@@ -60,6 +60,18 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
   const workspaceService = new WorkspaceService(new MongoWorkspaceRepository());
   const workspaceInvitationService = new WorkspaceInvitationService(new MongoWorkspaceInvitationRepository());
 
+  type SlackDirectoryMember = {
+    id: string;
+    name: string;
+    email: string;
+    avatarUrl?: string;
+  };
+  const slackDirectoryCache = new Map<string, {
+    expiresAt: number;
+    members: SlackDirectoryMember[];
+  }>();
+  const SLACK_DIRECTORY_CACHE_TTL_MS = 5 * 60 * 1000;
+
   /** Verify a Supabase access token and return the user, or null. */
   async function verifyUser(req: Request) {
     const authHeader = req.headers.authorization;
@@ -931,6 +943,217 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
     } catch (err) {
       console.error("slack install launch error:", err);
       return res.status(500).json({ error: "internal_error", message: "Unable to start Slack installation" });
+    }
+  });
+
+  /**
+   * GET /api/auth/workspaces/:workspaceId/slack-members?q=
+   * Search the Slack directory for invite suggestions. Only active workspace
+   * Owners/Admins can read this directory. Bot credentials remain server-side.
+   */
+  router.get("/workspaces/:workspaceId/slack-members", async (req, res) => {
+    try {
+      const user = await verifyUser(req);
+      if (!user) return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
+
+      const workspaceId = typeof req.params.workspaceId === "string" ? req.params.workspaceId.trim() : "";
+      const rawQuery = req.query.q;
+      if (!workspaceId || (rawQuery !== undefined && typeof rawQuery !== "string")) {
+        return res.status(400).json({ error: "bad_request", message: "Workspace ID and a valid search query are required" });
+      }
+
+      const query = typeof rawQuery === "string" ? rawQuery.trim().toLowerCase() : "";
+      if (query.length > 100) {
+        return res.status(400).json({ error: "bad_request", message: "Search query must be 100 characters or fewer" });
+      }
+
+      // Reuse the invitation service's canonical workspace + Owner/Admin check.
+      const invitations = await workspaceInvitationService.listInvitations(workspaceId, user.id);
+      if (query.length < 2) {
+        return res.status(200).set("Cache-Control", "private, no-store").json({ members: [] });
+      }
+
+      const installation = await InstallationModel.findOne({
+        workspaceId,
+        botToken: { $exists: true, $ne: null },
+      }).select("teamId botToken").lean().exec();
+
+      if (!installation?.teamId || !installation.botToken) {
+        return res.status(409).json({
+          error: "slack_not_connected",
+          message: "The Slack app is not connected to this workspace. You can still enter an email manually.",
+        });
+      }
+
+      let cached = slackDirectoryCache.get(installation.teamId);
+      if (!cached || cached.expiresAt <= Date.now()) {
+        const slackClient = new WebClient(decryptToken(installation.botToken));
+        const authResult = await slackClient.auth.test();
+        if (!authResult.ok || authResult.team_id !== installation.teamId) {
+          throw Object.assign(new Error("Slack installation does not match the linked workspace"), {
+            code: "slack_team_mismatch",
+          });
+        }
+
+        const members: SlackDirectoryMember[] = [];
+        let cursor: string | undefined;
+
+        do {
+          const page = await slackClient.users.list({
+            limit: 200,
+            ...(cursor ? { cursor } : {}),
+          });
+
+          if (!page.ok) {
+            throw Object.assign(new Error("Slack users.list request failed"), {
+              data: { error: page.error ?? "slack_api_error" },
+            });
+          }
+
+          for (const member of page.members ?? []) {
+            const flags = member as typeof member & { is_app_user?: boolean };
+            const memberId = member.id;
+            const email = typeof member.profile?.email === "string"
+              ? member.profile.email.trim().toLowerCase()
+              : "";
+
+            // Invitations require an email address. Exclude deactivated users,
+            // bots, and app users from the human teammate picker.
+            if (!memberId || !email || member.deleted === true || member.is_bot === true || flags.is_app_user === true) {
+              continue;
+            }
+
+            const name =
+              member.profile?.real_name?.trim() ||
+              member.profile?.display_name?.trim() ||
+              member.real_name?.trim() ||
+              member.name?.trim() ||
+              email;
+            const avatarUrl = member.profile?.image_48;
+
+            members.push({
+              id: memberId,
+              name,
+              email,
+              ...(typeof avatarUrl === "string" && avatarUrl.length > 0 ? { avatarUrl } : {}),
+            });
+          }
+
+          const nextCursor = page.response_metadata?.next_cursor;
+          cursor = typeof nextCursor === "string" && nextCursor.trim().length > 0
+            ? nextCursor
+            : undefined;
+        } while (cursor);
+
+        cached = {
+          expiresAt: Date.now() + SLACK_DIRECTORY_CACHE_TTL_MS,
+          members,
+        };
+        slackDirectoryCache.set(installation.teamId, cached);
+      }
+
+      // Hide the current inviter, active RunbookAI members already mapped to
+      // this Slack workspace, and emails with a live invitation.
+      const workspaceMemberships = await WorkspaceMembershipModel.find({
+        workspaceId,
+        status: WorkspaceMembershipStatus.Active,
+      }).select("userId").lean().exec();
+      const workspaceUserIds = workspaceMemberships
+        .map((membership) => membership.userId)
+        .filter((userId): userId is string => typeof userId === "string" && userId.length > 0);
+
+      const linkedWorkspaceUsers = workspaceUserIds.length > 0
+        ? await SlackUserWorkspaceMembershipModel.find({
+            teamId: installation.teamId,
+            supabaseUserId: { $in: workspaceUserIds },
+            slackUserActive: true,
+          }).select("slackUserId").lean().exec()
+        : [];
+
+      const excludedSlackUserIds = new Set(
+        linkedWorkspaceUsers
+          .map((membership) => membership.slackUserId)
+          .filter((slackUserId): slackUserId is string => typeof slackUserId === "string"),
+      );
+      const currentSlackIdentity = getSupabaseSlackIdentity(user);
+      if (currentSlackIdentity?.teamId === installation.teamId) {
+        excludedSlackUserIds.add(currentSlackIdentity.userId);
+      }
+
+      const excludedEmails = new Set<string>();
+      if (typeof user.email === "string" && user.email.trim()) {
+        excludedEmails.add(user.email.trim().toLowerCase());
+      }
+      for (const invitation of invitations) {
+        if (invitation.status === WorkspaceInvitationStatus.Pending) {
+          excludedEmails.add(invitation.email.trim().toLowerCase());
+        }
+      }
+
+      const matches = cached.members
+        .filter((member) =>
+          !excludedSlackUserIds.has(member.id) &&
+          !excludedEmails.has(member.email) &&
+          (member.name.toLowerCase().includes(query) || member.email.includes(query)),
+        )
+        .map((member) => ({
+          member,
+          rank: member.name.toLowerCase().startsWith(query)
+            ? 0
+            : member.email.startsWith(query)
+              ? 1
+              : 2,
+        }))
+        .sort((a, b) => a.rank - b.rank || a.member.name.localeCompare(b.member.name))
+        .slice(0, 10)
+        .map(({ member }) => member);
+
+      return res.status(200).set("Cache-Control", "private, no-store").json({ members: matches });
+    } catch (error) {
+      if (error instanceof WorkspaceAccessDeniedError) {
+        return res.status(403).json({ error: error.code, message: error.message });
+      }
+      if (error instanceof WorkspaceNotFoundError) {
+        return res.status(404).json({ error: error.code, message: error.message });
+      }
+
+      const slackError = error as {
+        data?: { error?: string };
+        status?: number;
+        code?: string;
+        headers?: Record<string, string>;
+      };
+      const slackErrorCode = slackError?.data?.error ?? slackError?.code;
+
+      if (slackErrorCode === "missing_scope" || slackErrorCode === "missing_required_scope") {
+        return res.status(409).json({
+          error: "slack_directory_scope_missing",
+          message: "Slack member suggestions need users:read and users:read.email. Reauthorize the RunbookAI Slack app, or enter an email manually.",
+        });
+      }
+      if (
+        slackErrorCode === "invalid_auth" ||
+        slackErrorCode === "token_revoked" ||
+        slackErrorCode === "account_inactive" ||
+        slackErrorCode === "slack_team_mismatch"
+      ) {
+        return res.status(409).json({
+          error: "slack_installation_invalid",
+          message: "The Slack connection needs to be refreshed. You can still enter an email manually.",
+        });
+      }
+      if (slackError?.status === 429 || slackErrorCode === "ratelimited" || slackErrorCode === "rate_limited") {
+        return res.status(429).json({
+          error: "slack_rate_limited",
+          message: "Slack is rate-limiting directory searches. Please try again shortly or enter an email manually.",
+        });
+      }
+
+      console.error("Slack member suggestions failed:", slackErrorCode ?? "unknown");
+      return res.status(502).json({
+        error: "slack_directory_unavailable",
+        message: "Slack member suggestions are temporarily unavailable. You can still enter an email manually.",
+      });
     }
   });
 
