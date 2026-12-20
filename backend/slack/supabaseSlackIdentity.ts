@@ -1,13 +1,12 @@
 /**
  * Extract Slack OIDC identifiers from the server-verified Supabase user.
  *
- * Supabase's Slack OIDC provider stores the Slack user ID as provider_id
- * (and the OIDC subject), while the workspace/team ID is a custom identity
- * claim. user_metadata is intentionally not used because users can edit it.
+ * Supabase stores Slack's standard OIDC subject/provider_id and places
+ * provider-specific custom claims under identity_data.custom_claims.
+ * user_metadata is deliberately not used because users can edit it.
  */
 export interface SupabaseIdentityLike {
   provider?: string;
-  provider_id?: string | null;
   identity_data?: Record<string, unknown> | null;
 }
 
@@ -27,6 +26,13 @@ function nonEmptyString(value: unknown): string | null {
   return normalized.length > 0 ? normalized : null;
 }
 
+function asRecord(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return {};
+  }
+  return value as Record<string, unknown>;
+}
+
 export function getSupabaseSlackIdentity(
   user: SupabaseUserWithIdentities,
 ): SupabaseSlackIdentity | null {
@@ -38,20 +44,29 @@ export function getSupabaseSlackIdentity(
 
   if (!identity) return null;
 
-  const claims = identity.identity_data ?? {};
-  const teamId = nonEmptyString(claims["https://slack.com/team_id"]);
-  // Slack OIDC's provider ID is the Slack user ID. Supabase also represents
-  // that value as the OIDC subject in identity_data.
+  const identityData = identity.identity_data ?? {};
+  // Supabase nests provider-specific claims under custom_claims. Retain the
+  // flat lookup as a compatibility fallback for previously stored identities.
+  const customClaims = asRecord(identityData.custom_claims);
+  const teamId =
+    nonEmptyString(customClaims["https://slack.com/team_id"]) ??
+    nonEmptyString(identityData["https://slack.com/team_id"]);
+
+  // Slack's OIDC subject identifies the Slack user. Supabase also exposes it
+  // as identity_data.provider_id in the stored provider identity.
   const userId =
-    nonEmptyString(identity.provider_id) ??
-    nonEmptyString(claims["https://slack.com/user_id"]) ??
-    nonEmptyString(claims.sub);
+    nonEmptyString(identityData.provider_id) ??
+    nonEmptyString(identityData.sub) ??
+    nonEmptyString(customClaims["https://slack.com/user_id"]) ??
+    nonEmptyString(identityData["https://slack.com/user_id"]);
 
   if (!teamId || !userId) return null;
 
   return {
     teamId,
     userId,
-    teamName: nonEmptyString(claims["https://slack.com/team_name"]),
+    teamName:
+      nonEmptyString(customClaims["https://slack.com/team_name"]) ??
+      nonEmptyString(identityData["https://slack.com/team_name"]),
   };
 }
