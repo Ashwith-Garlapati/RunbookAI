@@ -77,6 +77,7 @@ import { runIncidentJob, type IncidentJobOp } from "./slack/incidentJobs.js";
 import { startUpdateReminderLoop } from "./slack/updateReminder.js";
 import { encryptToken, decryptToken } from "./slack/tokenCrypto.js";
 import { createSlackAuthorize } from "./slack/slackAuthorize.js";
+import { buildTeamInvitationRedirect } from "./slack/workspaceOnboardingRedirect.js";
 import { IncidentModel } from "./models/Incident.model.js";
 import { InvestigationModel } from "./models/Investigation.model.js";
 import { SlackProcessedEventModel, AuditLogModel } from "./models/IncidentOps.model.js";
@@ -305,7 +306,21 @@ const connectDB = async () => {
         },
         success: (_installation, installOptions, _request, response) => {
           const metadata = parseWorkspaceSlackInstallMetadata(installOptions.metadata);
-          redirectSlackSetup(response, metadata?.workspaceId ?? null, "connected");
+          if (!metadata?.workspaceId) {
+            console.error("Slack installation succeeded without workspace metadata; returning to connection recovery.");
+            redirectSlackSetup(response, null, "failed");
+            return;
+          }
+
+          // Bolt calls the success callback after the installation store has
+          // persisted the OAuth grant. The afterInstallation hook above has
+          // already verified the Slack team and active Owner/Admin membership.
+          // Send the installer straight to invitations; that page performs its
+          // own authenticated workspace-access check before showing controls.
+          const destination = buildTeamInvitationRedirect(frontendBaseUrl, metadata.workspaceId);
+          console.log(`Slack installation completed for workspace ${metadata.workspaceId}; redirecting to team invitations.`);
+          response.writeHead(302, { Location: destination });
+          response.end();
         },
         failure: (_error, installOptions, _request, response) => {
           const metadata = parseWorkspaceSlackInstallMetadata(installOptions?.metadata);
