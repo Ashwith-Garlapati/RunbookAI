@@ -121,7 +121,7 @@ describe("ConnectWorkspacePage", () => {
     expect(mockAuth.linkIdentity).not.toHaveBeenCalled();
   });
 
-  it("creates the workspace only after verified Slack authentication and advances when already connected", async () => {
+  it("creates the workspace only after verified Slack authentication and automatically redirects when already connected", async () => {
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       if (url.includes("/api/auth/workspace-status")) {
         return jsonResponse(200, {
@@ -162,7 +162,10 @@ describe("ConnectWorkspacePage", () => {
       </StrictMode>,
     );
 
-    expect(await screen.findByRole("status", { name: "Slack connection status" })).toHaveTextContent("Slack connected");
+    await waitFor(() => {
+      expect(mockRouterReplace).toHaveBeenCalledWith("/invite-team?workspaceId=workspace-123");
+    });
+    expect(screen.queryByRole("button", { name: /continue to invite your team/i })).not.toBeInTheDocument();
     expect(sessionStorage.getItem(PENDING_WORKSPACE_ID_KEY)).toBe("workspace-123");
     expect(sessionStorage.getItem(PENDING_WORKSPACE_DETAILS_KEY)).toBeNull();
 
@@ -178,9 +181,6 @@ describe("ConnectWorkspacePage", () => {
       },
     });
 
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /continue to invite your team/i }));
-    expect(mockRouterPush).toHaveBeenCalledWith("/invite-team?workspaceId=workspace-123");
   });
 
   it("links an already-installed but unlinked Slack app without requesting installation again", async () => {
@@ -228,7 +228,10 @@ describe("ConnectWorkspacePage", () => {
 
     render(<ConnectWorkspacePage />);
 
-    expect(await screen.findByRole("status", { name: "Slack connection status" })).toHaveTextContent("Slack connected");
+    await waitFor(() => {
+      expect(mockRouterReplace).toHaveBeenCalledWith("/invite-team?workspaceId=workspace-123");
+    });
+    expect(screen.queryByRole("button", { name: /continue to invite your team/i })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/auth/slack/link-existing-installation"))).toBe(true);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/auth/slack/install-launch"))).toBe(false);
   });
