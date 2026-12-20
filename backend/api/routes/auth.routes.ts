@@ -300,6 +300,12 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
         providers: identities.map((identity) => identity.provider ?? "unknown"),
         subjectPresent: identities.map((identity) => Boolean(identity.identity_data?.sub)),
         identityDataKeys: identities.map((identity) => Object.keys(identity.identity_data ?? {})),
+        customClaimsKeys: identities.map((identity) => {
+          const claims = identity.identity_data?.custom_claims;
+          return typeof claims === "object" && claims !== null && !Array.isArray(claims)
+            ? Object.keys(claims)
+            : [];
+        }),
         appMetadataProvider: user.app_metadata?.provider ?? null,
         appMetadataProviders: Array.isArray(user.app_metadata?.providers)
           ? user.app_metadata.providers
