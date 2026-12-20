@@ -339,7 +339,33 @@ export default function ConnectWorkspacePage() {
           return;
         }
 
+        const confirmSlackMembership = async () => {
+          const resolutionResponse = await fetch(`${getBackendUrl()}/api/auth/resolve-workspaces`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({}),
+          });
+          const resolutionPayload = await resolutionResponse.json().catch(() => ({})) as {
+            workspaces?: Array<{ teamId: string; teamName: string; connected: boolean }>;
+            message?: string;
+          };
+          if (
+            !resolutionResponse.ok ||
+            !resolutionPayload.workspaces?.some((workspace) => workspace.teamId === identity.teamId)
+          ) {
+            throw new Error(
+              resolutionPayload.message ??
+              "Slack is connected, but RunbookAI could not verify your Slack workspace membership.",
+            );
+          }
+        };
+
         if (statusPayload.slackConnected) {
+          await confirmSlackMembership();
+          if (cancelled) return;
           setSlackConnected(true);
           setLoading(false);
           return;
@@ -371,6 +397,8 @@ export default function ConnectWorkspacePage() {
             return;
           }
 
+          await confirmSlackMembership();
+          if (cancelled) return;
           setSlackConnected(true);
           setSlackTeamName(statusPayload.slackTeamName ?? identity.teamName ?? null);
           setLoading(false);
