@@ -292,9 +292,27 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
         return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
       }
 
+      // TEMPORARY, REDACTED DIAGNOSTIC: show the shape Supabase returned
+      // without logging tokens, email addresses, provider IDs, or claim values.
+      const identities = Array.isArray(user.identities) ? user.identities : [];
+      console.info("[AuthDebug] Supabase workspace-status identity shape", {
+        identityCount: identities.length,
+        providers: identities.map((identity) => identity.provider ?? "unknown"),
+        providerIdPresent: identities.map((identity) => Boolean(identity.provider_id)),
+        identityDataKeys: identities.map((identity) => Object.keys(identity.identity_data ?? {})),
+        appMetadataProvider: user.app_metadata?.provider ?? null,
+        appMetadataProviders: Array.isArray(user.app_metadata?.providers)
+          ? user.app_metadata.providers
+          : [],
+      });
+
       // Resolve the Slack identity from Supabase's verified provider identity.
-      // Slack OIDC stores the user ID as provider_id/sub and team ID as a custom claim.
       const slackIdentity = getSupabaseSlackIdentity(user);
+      console.info("[AuthDebug] Slack identity extraction", {
+        found: Boolean(slackIdentity),
+        teamIdPresent: Boolean(slackIdentity?.teamId),
+        userIdPresent: Boolean(slackIdentity?.userId),
+      });
       const slackTeamId = slackIdentity?.teamId;
       const slackUserId = slackIdentity?.userId;
 
