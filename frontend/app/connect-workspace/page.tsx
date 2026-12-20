@@ -357,6 +357,7 @@ export default function ConnectWorkspacePage() {
           if (cancelled) return;
           setSlackConnected(true);
           setLoading(false);
+          router.replace(`${TEAM_INVITATION_PATH}?workspaceId=${encodeURIComponent(id)}`);
           return;
         }
 
@@ -391,6 +392,7 @@ export default function ConnectWorkspacePage() {
           setSlackConnected(true);
           setSlackTeamName(statusPayload.slackTeamName ?? identity.teamName ?? null);
           setLoading(false);
+          router.replace(`${TEAM_INVITATION_PATH}?workspaceId=${encodeURIComponent(id)}`);
           return;
         }
 
@@ -418,11 +420,6 @@ export default function ConnectWorkspacePage() {
       cancelled = true;
     };
   }, [router, startSlackInstallation]);
-
-  const continueToTeamInvitations = useCallback(() => {
-    if (!workspaceId || !slackConnected || loading || installing) return;
-    router.push(`${TEAM_INVITATION_PATH}?workspaceId=${encodeURIComponent(workspaceId)}`);
-  }, [installing, loading, router, slackConnected, workspaceId]);
 
   return (
     <WorkspaceOnboardingShell currentStep={2}>
@@ -539,7 +536,7 @@ export default function ConnectWorkspacePage() {
               </button>
             )}
 
-            <div className="flex items-center justify-between gap-gutter-md pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant">
+            <div className="flex items-center gap-gutter-md pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant">
               <a
                 className="inline-flex items-center justify-center gap-1.5 px-gutter-md py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container transition-colors duration-state-change"
                 href="/organization-details"
@@ -547,15 +544,6 @@ export default function ConnectWorkspacePage() {
                 <span aria-hidden="true" className="material-symbols-outlined text-[18px]">arrow_back</span>
                 <span className="font-label text-label-lg">Back to organization details</span>
               </a>
-              <button
-                type="button"
-                onClick={continueToTeamInvitations}
-                disabled={!slackConnected || !workspaceId || loading || installing}
-                className="inline-flex items-center justify-center gap-1.5 px-gutter-md py-2.5 rounded bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary disabled:opacity-45 disabled:cursor-not-allowed"
-              >
-                <span className="font-label text-label-lg">Continue to invite your team</span>
-                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">arrow_forward</span>
-              </button>
             </div>
           </>
         )}
