@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -155,7 +156,11 @@ describe("ConnectWorkspacePage", () => {
       return jsonResponse(404, {});
     });
 
-    render(<ConnectWorkspacePage />);
+    render(
+      <StrictMode>
+        <ConnectWorkspacePage />
+      </StrictMode>,
+    );
 
     expect(await screen.findByRole("status", { name: "Slack connection status" })).toHaveTextContent("Slack connected");
     expect(sessionStorage.getItem(PENDING_WORKSPACE_ID_KEY)).toBe("workspace-123");
@@ -261,11 +266,16 @@ describe("ConnectWorkspacePage", () => {
       return jsonResponse(404, {});
     });
 
-    render(<ConnectWorkspacePage />);
+    render(
+      <StrictMode>
+        <ConnectWorkspacePage />
+      </StrictMode>,
+    );
 
     await waitFor(() => {
       expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/auth/slack/install-launch"))).toBe(true);
     });
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/auth/slack/install-launch"))).toHaveLength(1);
   });
 
   it("does not create a duplicate RunbookAI workspace when the Slack team is already linked", async () => {
