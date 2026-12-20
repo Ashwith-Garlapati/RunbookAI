@@ -193,10 +193,10 @@ export default function InviteTeamPage() {
   };
 
   return (
-    <WorkspaceOnboardingShell currentStep={4}>
+    <WorkspaceOnboardingShell currentStep={3}>
       <div className="anim-enter w-full max-w-[680px] flex flex-col gap-gutter-xl">
         <div className="flex md:hidden items-center justify-between gap-2 pb-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant">
-          <span className="font-label text-label-md text-light-primary dark:text-dark-primary">Step 4 of 6</span>
+          <span className="font-label text-label-md text-light-primary dark:text-dark-primary">Step 3 of 5</span>
           <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">Invite your team</span>
         </div>
 

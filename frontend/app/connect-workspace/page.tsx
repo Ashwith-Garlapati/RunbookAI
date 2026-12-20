@@ -239,16 +239,9 @@ export default function ConnectWorkspacePage() {
 
         setSlackTeamName(identity.teamName ?? null);
 
-        // If this Slack team is already linked to a RunbookAI workspace, don't
-        // create a second RunbookAI workspace for the same Slack team.
+        // Reuse the pending workspace ID after OAuth redirects/reloads. If the
+        // verified Slack team is already linked, it must match this exact draft.
         const requestedWorkspaceId = params.get("workspaceId");
-        if (identity.linkedWorkspaceId && !requestedWorkspaceId) {
-          setSlackInstallationConflict(true);
-          setError("This Slack workspace is already connected to a RunbookAI workspace. Sign in to that workspace or contact its Owner.");
-          setLoading(false);
-          return;
-        }
-
         let id = requestedWorkspaceId;
         if (!id) {
           try {
@@ -256,6 +249,13 @@ export default function ConnectWorkspacePage() {
           } catch {
             id = null;
           }
+        }
+
+        if (identity.linkedWorkspaceId && identity.linkedWorkspaceId !== id) {
+          setSlackInstallationConflict(true);
+          setError("This Slack workspace is already connected to a RunbookAI workspace. Sign in to that workspace or contact its Owner.");
+          setLoading(false);
+          return;
         }
 
         if (!id) {
@@ -408,10 +408,10 @@ export default function ConnectWorkspacePage() {
   }, [installing, loading, router, slackConnected, workspaceId]);
 
   return (
-    <WorkspaceOnboardingShell currentStep={3}>
+    <WorkspaceOnboardingShell currentStep={2}>
       <div className="anim-enter w-full max-w-[600px] flex flex-col gap-gutter-xl">
         <div className="flex md:hidden items-center justify-between gap-2 pb-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant">
-          <span className="font-label text-label-md text-light-primary dark:text-dark-primary">Step 3 of 6</span>
+          <span className="font-label text-label-md text-light-primary dark:text-dark-primary">Step 2 of 5</span>
           <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">Connect Slack</span>
         </div>
 
@@ -483,7 +483,7 @@ export default function ConnectWorkspacePage() {
             {error && !slackInstallationConflict && (
               <div role="alert" aria-live="polite" className="flex items-start gap-2 p-3.5 rounded-md border border-light-error/40 dark:border-dark-error/40 bg-light-error/5 dark:bg-dark-error/5">
                 <span className="material-symbols-outlined text-[18px] text-light-error dark:text-dark-error shrink-0">error</span>
-                <span className="font-body text-body-sm text-light-on-surface dark:text-dark-surface">{error}</span>
+                <span className="font-body text-body-sm text-light-on-surface dark:text-dark-on-surface">{error}</span>
               </div>
             )}
 

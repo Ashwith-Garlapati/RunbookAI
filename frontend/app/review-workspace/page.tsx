@@ -87,10 +87,10 @@ export default function ReviewWorkspacePage() {
   }, [router]);
 
   return (
-    <WorkspaceOnboardingShell currentStep={5}>
+    <WorkspaceOnboardingShell currentStep={4}>
       <div className="anim-enter w-full max-w-[640px] flex flex-col gap-gutter-xl">
         <div className="flex md:hidden items-center justify-between gap-2 pb-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant">
-          <span className="font-label text-label-md text-light-primary dark:text-dark-primary">Step 5 of 6</span>
+          <span className="font-label text-label-md text-light-primary dark:text-dark-primary">Step 4 of 5</span>
           <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant">Review workspace</span>
         </div>
         <header className="flex flex-col gap-gutter-sm">

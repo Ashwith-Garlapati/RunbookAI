@@ -4,12 +4,11 @@ import type { ReactNode } from "react";
 import { useAuthTheme } from "@/components/AuthShell";
 
 const ONBOARDING_STEPS = [
-  "1. Workspace",
-  "2. Details",
-  "3. Slack",
-  "4. Team",
-  "5. Review",
-  "6. Ready",
+  "1. Organization",
+  "2. Slack",
+  "3. Team",
+  "4. Review",
+  "5. Ready",
 ];
 
 interface WorkspaceOnboardingShellProps {

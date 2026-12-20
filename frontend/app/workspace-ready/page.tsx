@@ -78,7 +78,7 @@ export default function WorkspaceReadyPage() {
   }, []);
 
   return (
-    <WorkspaceOnboardingShell currentStep={6}>
+    <WorkspaceOnboardingShell currentStep={5}>
       <div className="anim-enter w-full max-w-[600px] flex flex-col items-center text-center gap-gutter-lg">
         {loading ? (
           <div role="status" aria-label="Checking workspace" className="py-12">
