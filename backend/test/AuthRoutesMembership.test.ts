@@ -1254,6 +1254,54 @@ describe("Auth Routes - Membership Resolution", () => {
       }));
     });
 
+    it("follows Slack users.list cursor pagination", async () => {
+      mockUsersList
+        .mockResolvedValueOnce({
+          ok: true,
+          members: [],
+          response_metadata: { next_cursor: "cursor-page-2" },
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          members: [{
+            id: "UCURSOR",
+            name: "cursor-person",
+            profile: { email: "cursor@example.com", real_name: "Cursor Person" },
+          }],
+          response_metadata: { next_cursor: "" },
+        });
+
+      const response = await request(app)
+        .get("/api/auth/workspaces/workspace-123/slack-members")
+        .query({ q: "cursor" })
+        .set("Authorization", "Bearer valid-token");
+
+      expect(response.status).toBe(200);
+      expect(response.body.members).toEqual([{
+        id: "UCURSOR",
+        name: "Cursor Person",
+        email: "cursor@example.com",
+      }]);
+      expect(mockUsersList).toHaveBeenNthCalledWith(1, { limit: 200 });
+      expect(mockUsersList).toHaveBeenNthCalledWith(2, { limit: 200, cursor: "cursor-page-2" });
+    });
+
+    it("explains when Slack member email addresses are not visible to the installation", async () => {
+      mockUsersList.mockResolvedValueOnce({
+        ok: true,
+        members: [{ id: "UWITHOUTEMAIL", name: "teammate", profile: { real_name: "Teammate" } }],
+        response_metadata: { next_cursor: "" },
+      });
+
+      const response = await request(app)
+        .get("/api/auth/workspaces/workspace-123/slack-members")
+        .query({ q: "team" })
+        .set("Authorization", "Bearer valid-token");
+
+      expect(response.status).toBe(409);
+      expect(response.body.error).toBe("slack_directory_scope_missing");
+    });
+
     it("requires a verified Supabase session before searching the Slack directory", async () => {
       mockGetUser.mockResolvedValue({ data: { user: null }, error: new Error("bad token") });
 
