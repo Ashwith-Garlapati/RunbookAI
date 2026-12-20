@@ -23,6 +23,13 @@ type InvitationResponse = {
   deliveryMessage: string;
 };
 
+type SlackMemberSuggestion = {
+  id: string;
+  name: string;
+  email: string;
+  avatarUrl?: string;
+};
+
 function formatDate(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
@@ -44,9 +51,16 @@ export default function InviteTeamPage() {
   const [submitting, setSubmitting] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [showSlackSuggestions, setShowSlackSuggestions] = useState(false);
+  const [slackSuggestions, setSlackSuggestions] = useState<SlackMemberSuggestion[]>([]);
+  const [slackSuggestionsLoading, setSlackSuggestionsLoading] = useState(false);
+  const [slackSuggestionsError, setSlackSuggestionsError] = useState<string | null>(null);
 
   const invitationsUrl = useCallback((id: string) =>
     `${getBackendUrl()}/api/auth/workspaces/${encodeURIComponent(id)}/invitations`,
+  []);
+  const slackMembersUrl = useCallback((id: string) =>
+    `${getBackendUrl()}/api/auth/workspaces/${encodeURIComponent(id)}/slack-members`,
   []);
 
   useEffect(() => {
@@ -102,9 +116,76 @@ export default function InviteTeamPage() {
     return () => { cancelled = true; };
   }, [invitationsUrl, router]);
 
+  useEffect(() => {
+    const query = email.trim();
+    if (!showSlackSuggestions || !workspaceId || !accessToken || query.length < 2) {
+      setSlackSuggestions([]);
+      setSlackSuggestionsLoading(false);
+      setSlackSuggestionsError(null);
+      return;
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(async () => {
+      setSlackSuggestionsLoading(true);
+      setSlackSuggestionsError(null);
+
+      try {
+        const response = await fetch(
+          `${slackMembersUrl(workspaceId)}?q=${encodeURIComponent(query)}`,
+          {
+            method: "GET",
+            headers: { Authorization: `Bearer ${accessToken}` },
+            signal: controller.signal,
+          },
+        );
+        const payload = await response.json().catch(() => ({})) as {
+          members?: SlackMemberSuggestion[];
+          message?: string;
+        };
+
+        if (cancelled) return;
+        if (response.status === 401) {
+          router.replace("/");
+          return;
+        }
+        if (!response.ok) {
+          setSlackSuggestions([]);
+          setSlackSuggestionsError(
+            payload.message ?? "Slack suggestions are unavailable. You can still enter an email manually.",
+          );
+          return;
+        }
+
+        setSlackSuggestions(payload.members ?? []);
+      } catch (searchError) {
+        if (!cancelled && !(searchError instanceof DOMException && searchError.name === "AbortError")) {
+          console.error("Slack member suggestions failed:", searchError);
+          setSlackSuggestions([]);
+          setSlackSuggestionsError("Slack suggestions are temporarily unavailable. You can still enter an email manually.");
+        }
+      } finally {
+        if (!cancelled) setSlackSuggestionsLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [accessToken, email, router, showSlackSuggestions, slackMembersUrl, workspaceId]);
+
   const handleInvite = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!workspaceId || !accessToken || submitting) return;
+
+    const normalizedEmail = email.trim();
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(normalizedEmail)) {
+      setError("Enter a valid email address.");
+      return;
+    }
 
     setSubmitting(true);
     setError(null);
@@ -119,7 +200,7 @@ export default function InviteTeamPage() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${accessToken}`,
         },
-        body: JSON.stringify({ email: email.trim(), role }),
+        body: JSON.stringify({ email: normalizedEmail, role }),
       });
       const payload = await response.json().catch(() => ({})) as Partial<InvitationResponse> & { message?: string };
       if (response.status === 401) {
@@ -136,6 +217,8 @@ export default function InviteTeamPage() {
         ...current.filter((item) => item.id !== payload.invitation!.id),
       ]);
       setEmail("");
+      setShowSlackSuggestions(false);
+      setSlackSuggestions([]);
       setLatestInviteUrl(payload.invitationUrl ?? null);
       setFeedback(payload.deliveryMessage ?? (payload.emailSent ? "Invitation email sent." : "Invitation created."));
     } catch (inviteError) {
@@ -221,19 +304,103 @@ export default function InviteTeamPage() {
           </div>
 
           <form onSubmit={handleInvite} className="flex flex-col gap-gutter-md">
-            <label className="flex flex-col gap-1.5">
-              <span className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">Work email address</span>
-              <input
-                type="email"
-                required
-                maxLength={320}
-                autoComplete="email"
-                placeholder="teammate@company.com"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                className="w-full px-3.5 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-body-md text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none"
-              />
-            </label>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="invitee-email" className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+                Work email address
+              </label>
+              <div className="relative">
+                <input
+                  id="invitee-email"
+                  type="text"
+                  inputMode="email"
+                  required
+                  maxLength={320}
+                  autoComplete="off"
+                  aria-autocomplete="list"
+                  aria-expanded={showSlackSuggestions && email.trim().length >= 2}
+                  aria-controls="slack-member-suggestions"
+                  placeholder="Search by name or email"
+                  value={email}
+                  onFocus={() => {
+                    if (email.trim().length >= 2) setShowSlackSuggestions(true);
+                  }}
+                  onChange={(event) => {
+                    setEmail(event.target.value);
+                    setShowSlackSuggestions(true);
+                    setSlackSuggestionsError(null);
+                  }}
+                  onBlur={(event) => {
+                    const nextTarget = event.relatedTarget;
+                    if (!(nextTarget instanceof Node) || !event.currentTarget.parentElement?.contains(nextTarget)) {
+                      setShowSlackSuggestions(false);
+                    }
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-body-md text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:ring-1 focus:ring-light-primary dark:focus:ring-dark-primary focus:outline-none"
+                />
+
+                {showSlackSuggestions && email.trim().length >= 2 && (
+                  <div
+                    id="slack-member-suggestions"
+                    role="listbox"
+                    aria-label="Slack workspace members"
+                    className="absolute z-20 mt-1 w-full max-h-64 overflow-y-auto rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container shadow-lg"
+                  >
+                    {slackSuggestionsLoading ? (
+                      <p role="status" className="px-3.5 py-3 font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        Searching your Slack workspace…
+                      </p>
+                    ) : slackSuggestionsError ? (
+                      <p role="status" className="px-3.5 py-3 font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        {slackSuggestionsError}
+                      </p>
+                    ) : slackSuggestions.length > 0 ? (
+                      slackSuggestions.map((member) => (
+                        <button
+                          key={member.id}
+                          type="button"
+                          role="option"
+                          aria-selected={false}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => {
+                            setEmail(member.email);
+                            setShowSlackSuggestions(false);
+                            setSlackSuggestions([]);
+                            setSlackSuggestionsError(null);
+                          }}
+                          className="w-full flex items-center gap-3 px-3.5 py-2.5 text-left hover:bg-light-surface-container dark:hover:bg-dark-surface-container focus:bg-light-surface-container dark:focus:bg-dark-surface-container focus:outline-none"
+                        >
+                          {member.avatarUrl ? (
+                            <img src={member.avatarUrl} alt="" className="w-9 h-9 rounded-full object-cover" />
+                          ) : (
+                            <span className="w-9 h-9 rounded-full bg-light-surface-container dark:bg-dark-surface-container flex items-center justify-center font-label text-label-md text-light-on-surface dark:text-dark-on-surface">
+                              {member.name.slice(0, 1).toUpperCase()}
+                            </span>
+                          )}
+                          <span className="min-w-0 flex-1 flex flex-col">
+                            <span className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface truncate">
+                              {member.name}
+                            </span>
+                            <span className="font-body text-body-xs text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                              {member.email}
+                            </span>
+                          </span>
+                          <span className="font-label text-label-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                            Slack
+                          </span>
+                        </button>
+                      ))
+                    ) : (
+                      <p className="px-3.5 py-3 font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        No matching Slack members. You can still invite any email address.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+              <p className="font-body text-body-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Start typing a name or email to find people in your connected Slack workspace. You can also invite someone outside Slack.
+              </p>
+            </div>
 
             <div className="flex flex-col gap-1.5">
               <label
