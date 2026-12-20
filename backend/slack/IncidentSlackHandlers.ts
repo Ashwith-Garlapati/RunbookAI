@@ -49,9 +49,7 @@ export interface IncidentSlackDeps {
   /** Resolves the team-configured default commander, if any. */
   resolveDefaultCommander?: (teamId: string) => Promise<string | null>;
   /** Unified provisioning workflow for incident creation (replaces job queue for declare). */
-  provisioningWorkflow?: {
-    provision(params: import("../domains/incident/IncidentProvisioningWorkflow.js").ProvisionIncidentParams): Promise<ProvisioningResult>;
-  };
+  provisioningWorkflow?: import("./incidentJobs.js").ProvisioningWorkflowLike;
 }
 
 type AnyClient = {
@@ -511,72 +509,60 @@ function registerViewSubmissions(bolt: App, deps: IncidentSlackDeps): void {
     const severity = parseSeverity(severityRaw) ?? undefined;
     const idempotencyKey = `declare:${teamId}:${userId}:${view.id}`;
 
-    // Use the unified provisioning workflow instead of job queue
-    // This ensures Slack /inc, REST API, and future integrations share the same logic
     const provisioningWorkflow = deps.provisioningWorkflow;
-    if (provisioningWorkflow) {
-      const result = await provisioningWorkflow.provision({
-        teamId,
-        title,
-        description,
-        affectedService: service,
-        ...(severity ? { severity } : {}),
-        reporterId: userId,
-        originChannelId: (meta.originChannelId as string | undefined) ?? null,
-        originMessageTs: (meta.originMessageTs as string | undefined) ?? null,
-        idempotencyKey,
-        correlationId: newCorrelationId(),
-        actor: userId,
-        defaultCommanderId: await deps.resolveDefaultCommander?.(teamId).catch(() => null) ?? userId,
-        slackClient: c as unknown as import("../slack/SlackChannelManager.js").ChannelClientLike,
-      });
+    if (!provisioningWorkflow) {
+      await ephemeral(
+        c,
+        (meta.originChannelId as string) ?? "",
+        userId,
+        "⚠️ Incident provisioning is not configured for this workspace. Please contact support.",
+      );
+      return;
+    }
 
-      if (result.status !== "COMPLETED") {
-        const message =
-          result.status === "IN_PROGRESS"
-            ? "Incident provisioning is already in progress for this request. Please wait a moment."
-            : result.status === "CONFLICT"
-              ? "This request key was already used with different incident details."
-              : result.status === "RETRYABLE"
-                ? `Incident provisioning is temporarily unavailable (${result.error ?? "retryable error"}). Retry the same request; completed steps will not be repeated.`
-                : `Failed to create incident: ${result.error ?? "unknown error"}`;
-        await ephemeral(c, (meta.originChannelId as string) ?? "", userId, message);
-        return;
-      }
+    const result = await provisioningWorkflow.provision({
+      teamId,
+      title,
+      description,
+      affectedService: service,
+      ...(severity ? { severity } : {}),
+      reporterId: userId,
+      originChannelId: (meta.originChannelId as string | undefined) ?? null,
+      originMessageTs: (meta.originMessageTs as string | undefined) ?? null,
+      idempotencyKey,
+      correlationId: newCorrelationId(),
+      actor: userId,
+      defaultCommanderId: (await deps.resolveDefaultCommander?.(teamId).catch(() => null)) ?? userId,
+      slackClient: c as unknown as import("../slack/SlackChannelManager.js").ChannelClientLike,
+    });
 
-      // Post the control message once; a resumed/replayed provisioning run
-      // must not post a duplicate control message in the same channel.
-      if (result.channelId && result.incidentId) {
-        const incident = await deps.coordinator.get(result.incidentId, teamId);
-        if (!incident?.controlMessageTs) {
-          const posted = await (c.chat.postMessage as (a: Record<string, unknown>) => Promise<{ ts?: string }>)({
-            channel: result.channelId,
-            text: "Incident created",
-            blocks: buildControlBlocks(incident),
-          });
-          if (posted.ts) {
-            await deps.coordinator.setControlMessage(result.incidentId, teamId, posted.ts);
-          }
+    if (result.status !== "COMPLETED") {
+      const message =
+        result.status === "IN_PROGRESS"
+          ? "Incident provisioning is already in progress for this request. Please wait a moment."
+          : result.status === "CONFLICT"
+            ? "This request key was already used with different incident details."
+            : result.status === "RETRYABLE"
+              ? `Incident provisioning is temporarily unavailable (${result.error ?? "retryable error"}). Retry the same request; completed steps will not be repeated.`
+              : `Failed to create incident: ${result.error ?? "unknown error"}`;
+      await ephemeral(c, (meta.originChannelId as string) ?? "", userId, message);
+      return;
+    }
+
+    // Post the control message once; a resumed/replayed provisioning run
+    // must not post a duplicate control message in the same channel.
+    if (result.channelId && result.incidentId) {
+      const incident = await deps.coordinator.get(result.incidentId, teamId);
+      if (!incident?.controlMessageTs) {
+        const posted = await (c.chat.postMessage as (a: Record<string, unknown>) => Promise<{ ts?: string }>)({
+          channel: result.channelId,
+          text: "Incident created",
+          blocks: buildControlBlocks(incident),
+        });
+        if (posted.ts) {
+          await deps.coordinator.setControlMessage(result.incidentId, teamId, posted.ts);
         }
       }
-    } else {
-      // Fallback to job queue if workflow not available
-      const job: IncidentJobDescriptor = {
-        key: idempotencyKey,
-        op: "declare",
-        teamId,
-        params: {
-          title,
-          description,
-          ...(severity ? { severity } : {}),
-          service,
-          userId,
-          originChannelId: (meta.originChannelId as string | undefined) ?? null,
-          originMessageTs: (meta.originMessageTs as string | undefined) ?? null,
-          idempotencyKey,
-        },
-      };
-      enqueueIncidentJob(deps, c, job);
     }
   });
 

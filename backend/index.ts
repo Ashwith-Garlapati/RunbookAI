@@ -687,7 +687,7 @@ const start = async () => {
 
     // Durable incident jobs: persisted before the first run, replayed on boot.
     const jobStore = new MongoJobStore();
-    const incidentJobCtx = { coordinator, clients: slackClients, resolveDefaultCommander };
+    const incidentJobCtx = { coordinator, clients: slackClients, resolveDefaultCommander, provisioningWorkflow };
     const incidentGateway = new SlackGateway(idempotencyStore, {
         store: jobStore,
         dispatch: (d) => runIncidentJob(incidentJobCtx, { key: d.key, op: d.op as IncidentJobOp, teamId: d.teamId, params: d.params }),

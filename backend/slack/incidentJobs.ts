@@ -19,6 +19,10 @@ import { parseSeverity } from "../domains/incident/IncidentSeverity.js";
 import { parseRole, IncidentRole } from "../domains/incident/IncidentRoles.js";
 import { IncidentAuthorizationError } from "../domains/incident/IncidentPermissions.js";
 import { IncidentChannelConflictError } from "../domains/incident/IncidentRepository.js";
+import {
+  ProvisioningRetryableError,
+  ProvisioningTerminalError,
+} from "../domains/incident/IncidentProvisioningWorkflow.js";
 import type { SlackClientProvider } from "./slackClientProvider.js";
 import { SlackChannelManager, type ChannelClientLike } from "./SlackChannelManager.js";
 import { buildControlBlocks, controlMessageText } from "./SlackControlMessage.js";
@@ -30,14 +34,18 @@ import {
 } from "./incidentJobShared.js";
 import { newCorrelationId, logger } from "../observability/logger.js";
 
+export interface ProvisioningWorkflowLike {
+  provision(
+    params: import("../domains/incident/IncidentProvisioningWorkflow.js").ProvisionIncidentParams,
+  ): Promise<import("../domains/incident/IncidentProvisioningWorkflow.js").ProvisioningResult>;
+}
+
 export interface IncidentJobContext {
   readonly coordinator: IncidentCoordinator;
   readonly clients: SlackClientProvider;
   readonly resolveDefaultCommander?: (teamId: string) => Promise<string | null>;
   /** Unified provisioning workflow for declare jobs (stable key: slack:${teamId}:${trigger_id}). */
-  readonly provisioningWorkflow?: {
-    provision(params: import("../domains/incident/IncidentProvisioningWorkflow.js").ProvisionIncidentParams): Promise<import("../domains/incident/IncidentProvisioningWorkflow.js").ProvisioningResult>;
-  };
+  readonly provisioningWorkflow?: ProvisioningWorkflowLike;
 }
 
 export type IncidentJobOp =
@@ -163,149 +171,44 @@ async function runDeclare(
   const userId = str(p.userId);
   const idempotencyKey = str(p.idempotencyKey);
 
-  // Prefer the unified provisioning workflow when available.
-  // Stable key format: slack:${teamId}:${trigger_id} (extracted from job key).
-  // The workflow handles declare, channel creation, investigation, and control message atomically.
-  if (ctx.provisioningWorkflow) {
-    try {
-      const severity = parseSeverity(p.severity);
-      const defaultCommander =
-        (await ctx.resolveDefaultCommander?.(teamId).catch(() => null)) ?? userId;
-      const slackClient = await ctx.clients.forTeam(teamId);
-
-      const result = await ctx.provisioningWorkflow.provision({
-        teamId,
-        title: str(p.title),
-        description: str(p.description),
-        affectedService: str(p.service),
-        ...(severity ? { severity } : {}),
-        reporterId: userId,
-        originChannelId: strOrNull(p.originChannelId),
-        originMessageTs: strOrNull(p.originMessageTs),
-        idempotencyKey: idempotencyKey || `slack:${teamId}:${job.key}`,
-        correlationId: newCorrelationId(),
-        actor: userId,
-        defaultCommanderId: defaultCommander || userId,
-        slackClient: slackClient as unknown as import("../slack/SlackChannelManager.js").ChannelClientLike,
-      });
-
-      if (result.status !== "COMPLETED") {
-        logger.warn("IncidentJobs", "WorkflowDeclareNotCompleted", {
-          status: result.status,
-          error: result.error,
-        });
-        // Fallback to legacy path for non-terminal statuses
-        // (RETRYABLE/IN_PROGRESS/CONFLICT will be retried by the gateway)
-      }
-      return;
-    } catch (workflowError) {
-      logger.warn("IncidentJobs", "WorkflowDeclareFailedFallingBack", {
-        reason: workflowError instanceof Error ? workflowError.message : String(workflowError),
-      });
-      // Fall through to legacy path
-    }
+  if (!ctx.provisioningWorkflow) {
+    throw new ProvisioningTerminalError("Provisioning workflow not configured");
   }
 
-  // Legacy direct-declare path (kept for compatibility / when workflow unavailable)
-  try {
-    const defaultCommander =
-      (await ctx.resolveDefaultCommander?.(teamId).catch(() => null)) ?? userId;
-    const severity = parseSeverity(p.severity);
-    const incident = await ctx.coordinator.declare({
-      teamId,
-      title: str(p.title),
-      description: str(p.description),
-      incidentType: "operational",
-      affectedService: str(p.service),
-      ...(severity ? { severity } : {}),
-      reporterId: userId,
-      originChannelId: strOrNull(p.originChannelId),
-      originMessageTs: strOrNull(p.originMessageTs),
-      ...(idempotencyKey ? { idempotencyKey } : {}),
-      correlationId: newCorrelationId(),
-      defaultCommanderId: defaultCommander || userId,
-    });
+  const severity = parseSeverity(p.severity);
+  const defaultCommander = (await ctx.resolveDefaultCommander?.(teamId).catch(() => null)) ?? userId;
+  const slackClient = await ctx.clients.forTeam(teamId);
 
-    // Replay guard: a previous attempt already wired the channel.
-    if (incident.channelId) {
-      logger.info("IncidentJobs", "DeclareAlreadyWired", { incidentId: incident.id });
+  const result = await ctx.provisioningWorkflow.provision({
+    teamId,
+    title: str(p.title),
+    description: str(p.description),
+    affectedService: str(p.service),
+    ...(severity ? { severity } : {}),
+    reporterId: userId,
+    originChannelId: strOrNull(p.originChannelId),
+    originMessageTs: strOrNull(p.originMessageTs),
+    idempotencyKey: idempotencyKey || `slack:${teamId}:${job.key}`,
+    correlationId: newCorrelationId(),
+    actor: userId,
+    defaultCommanderId: defaultCommander || userId,
+    slackClient: slackClient as unknown as import("../slack/SlackChannelManager.js").ChannelClientLike,
+  });
+
+  switch (result.status) {
+    case "COMPLETED":
       return;
-    }
-
-    const jobChannels = new SlackChannelManager(slack as unknown as ChannelClientLike);
-    const { channelId, channelName } = await jobChannels.createIncidentChannel({
-      title: incident.title,
-      correlationId: newCorrelationId(),
-      teamId,
-    });
-    await ctx.coordinator.attachChannel(ctxFor(teamId, userId), incident.id, channelId, channelName, null);
-    const commanders = incident.currentRoles[IncidentRole.IncidentCommander] ? [incident.currentRoles[IncidentRole.IncidentCommander]] : [];
-    await jobChannels.inviteResponders(channelId, [...new Set([userId, ...commanders])], newCorrelationId(), teamId);
-
-    const full = await ctx.coordinator.get(incident.id, teamId);
-    const posted = await (slack.chat.postMessage as (a: Record<string, unknown>) => Promise<{ ts?: string }>)({
-      channel: channelId,
-      text: controlMessageText(full),
-      blocks: buildControlBlocks(full),
-    });
-    if (posted.ts) {
-      await ctx.coordinator.setControlMessage(incident.id, teamId, posted.ts);
-      const permalink = await jobChannels.getPermalink(channelId, posted.ts);
-      if (permalink) {
-        await ctx.coordinator.attachChannel(ctxFor(teamId, userId), incident.id, channelId, channelName, permalink);
-      }
-    }
-    logger.info("IncidentJobs", "DeclaredWithChannel", { incidentId: incident.id, channelId });
-
-    // Optional origin-thread bootstrap (mention declares).
-    const bootstrapTs = strOrNull(p.bootstrapThreadTs);
-    const originChannelId = strOrNull(p.originChannelId);
-    if (bootstrapTs && originChannelId) {
-      try {
-        const replies = await (slack.conversations.replies as (a: Record<string, unknown>) => Promise<{
-          messages?: Array<Record<string, unknown>>;
-        }>)({ channel: originChannelId, ts: bootstrapTs, limit: 20 });
-        for (const m of (replies.messages ?? []).slice(0, 20)) {
-          const mts = String(m.ts ?? "");
-          if (!mts || m.bot_id) continue;
-          try {
-            await ctx.coordinator.addMessageRef(ctxFor(teamId, userId), incident.id, {
-              channelId: originChannelId,
-              messageTs: mts,
-              threadTs: bootstrapTs,
-              author: String(m.user ?? "unknown"),
-              text: String(m.text ?? "").slice(0, 2000),
-              permalink: null,
-            });
-          } catch {
-            // duplicates / validation — skip silently
-          }
-        }
-      } catch {
-        // thread bootstrap is best-effort
-      }
-    }
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    logger.error("IncidentJobs", "DeclareFailed", { reason });
-    if (/not_authed|invalid_auth|token_revoked|account_inactive/i.test(reason)) {
-      const originChannelId = strOrNull(p.originChannelId);
-      if (originChannelId) {
-        try {
-          await (slack.chat.postEphemeral as (a: Record<string, unknown>) => Promise<unknown>)({
-            channel: originChannelId,
-            user: userId,
-            text:
-              "⚠️ Incident was recorded, but I could not create the incident channel: " +
-              "Slack rejected my workspace token. Please reinstall the RunbookAI app " +
-              "to this workspace, then `/inc` again.",
-          });
-        } catch {
-          // Best effort — never fail the job on a notification.
-        }
-      }
-    }
-    throw error;
+    case "IN_PROGRESS":
+    case "RETRYABLE":
+      throw new ProvisioningRetryableError(
+        result.error || "Provisioning in progress",
+        result.retryAfterMs ?? 5000,
+      );
+    case "CONFLICT":
+    case "FAILED":
+      throw new ProvisioningTerminalError(result.error || "Provisioning failed");
+    default:
+      throw new ProvisioningTerminalError(`Unknown provisioning status: ${String(result.status)}`);
   }
 }
 

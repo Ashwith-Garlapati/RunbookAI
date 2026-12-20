@@ -18,6 +18,11 @@ import type {
 import { MembershipLevel } from "../domains/incident/IncidentRoles.js";
 import { IncidentAuthorizationError } from "../domains/incident/IncidentPermissions.js";
 
+import {
+  ProvisioningRetryableError,
+  ProvisioningTerminalError,
+} from "../domains/incident/IncidentProvisioningWorkflow.js";
+
 class FakeRepo implements IIncidentRepository {
   readonly store = new Map<string, Incident>();
   readonly byKey = new Map<string, Incident>();
@@ -89,7 +94,9 @@ describe("runIncidentJob", () => {
   });
 
   it("declare skips channel wiring when replayed after success", async () => {
-    const { coord, ctx, postMessage } = setup();
+    const { ctx, postMessage } = setup();
+    const provision = vi.fn().mockResolvedValue({ status: "COMPLETED", incidentId: "I1", channelId: "C1" });
+    const provisionCtx = { ...ctx, provisioningWorkflow: { provision } };
     const key = "declare-replay-1";
     const base = {
       key,
@@ -103,16 +110,13 @@ describe("runIncidentJob", () => {
         idempotencyKey: key,
       },
     };
-    await runIncidentJob(ctx, base);
-    expect(postMessage).toHaveBeenCalledTimes(1);
+    await runIncidentJob(provisionCtx, base);
+    expect(provision).toHaveBeenCalledTimes(1);
     // Replay (crash after persist, job re-dispatched): must not re-post.
-    await runIncidentJob(ctx, base);
-    expect(postMessage).toHaveBeenCalledTimes(1);
-    const stored = await coord.get(
-      (await coord.findByChannel("T1", "C9"))?.id ?? "missing",
-      "T1",
-    );
-    expect(stored.channelId).toBe("C9");
+    // In the new world, the workflow handles idempotency internally, 
+    // so we just verify it was called again (the workflow itself will skip work).
+    await runIncidentJob(provisionCtx, base);
+    expect(provision).toHaveBeenCalledTimes(2);
   });
 
   it("close is idempotent on replay", async () => {
@@ -241,5 +245,111 @@ describe("runIncidentJob", () => {
     const text = String((postEphemeral.mock.calls[0]?.[0] as { text?: unknown })?.text ?? "");
     expect(text).toMatch(/already coordinating another incident/);
     expect(text).not.toMatch(/Please try again/);
+  });
+
+  describe("provisioningWorkflow", () => {
+    it("completes successfully", async () => {
+      const { ctx } = setup();
+      const provision = vi.fn().mockResolvedValue({ status: "COMPLETED", incidentId: "I1", channelId: "C1" });
+      const provisionCtx = { ...ctx, provisioningWorkflow: { provision } };
+      await runIncidentJob(provisionCtx, {
+        key: "k",
+        op: "declare",
+        teamId: "T1",
+        params: { title: "outage", userId: "U1" },
+      });
+      expect(provision).toHaveBeenCalledWith(expect.objectContaining({ title: "outage", reporterId: "U1" }));
+    });
+
+    it("throws ProvisioningRetryableError for IN_PROGRESS", async () => {
+      const { ctx } = setup();
+      const provision = vi.fn().mockResolvedValue({ status: "IN_PROGRESS", retryAfterMs: 1234 });
+      const provisionCtx = { ...ctx, provisioningWorkflow: { provision } };
+      const promise = runIncidentJob(provisionCtx, {
+        key: "k",
+        op: "declare",
+        teamId: "T1",
+        params: { title: "outage", userId: "U1" },
+      });
+      await expect(promise).rejects.toThrow(ProvisioningRetryableError);
+      await expect(promise).rejects.toMatchObject({ retryAfterMs: 1234 });
+    });
+
+    it("throws ProvisioningRetryableError for RETRYABLE", async () => {
+      const { ctx } = setup();
+      const provision = vi.fn().mockResolvedValue({ status: "RETRYABLE", error: "wait", retryAfterMs: 5000 });
+      const provisionCtx = { ...ctx, provisioningWorkflow: { provision } };
+      const promise = runIncidentJob(provisionCtx, {
+        key: "k",
+        op: "declare",
+        teamId: "T1",
+        params: { title: "outage", userId: "U1" },
+      });
+      await expect(promise).rejects.toThrow(ProvisioningRetryableError);
+      await expect(promise).rejects.toMatchObject({ message: "wait", retryAfterMs: 5000 });
+    });
+
+    it("throws ProvisioningTerminalError for CONFLICT", async () => {
+      const { ctx } = setup();
+      const provision = vi.fn().mockResolvedValue({ status: "CONFLICT", error: "already used" });
+      const provisionCtx = { ...ctx, provisioningWorkflow: { provision } };
+      await expect(
+        runIncidentJob(provisionCtx, {
+          key: "k",
+          op: "declare",
+          teamId: "T1",
+          params: { title: "outage", userId: "U1" },
+        }),
+      ).rejects.toThrow(ProvisioningTerminalError);
+    });
+
+    it("throws ProvisioningTerminalError for FAILED", async () => {
+      const { ctx } = setup();
+      const provision = vi.fn().mockResolvedValue({ status: "FAILED", error: "boom" });
+      const provisionCtx = { ...ctx, provisioningWorkflow: { provision } };
+      const promise = runIncidentJob(provisionCtx, {
+        key: "k",
+        op: "declare",
+        teamId: "T1",
+        params: { title: "outage", userId: "U1" },
+      });
+      await expect(promise).rejects.toThrow(ProvisioningTerminalError);
+      await expect(promise).rejects.toMatchObject({ message: "boom" });
+    });
+
+    it("fails closed when workflow missing", async () => {
+      const { ctx } = setup();
+      const noWorkflowCtx = { ...ctx, provisioningWorkflow: undefined };
+      await expect(
+        runIncidentJob(noWorkflowCtx, {
+          key: "k",
+          op: "declare",
+          teamId: "T1",
+          params: { title: "outage", userId: "U1" },
+        }),
+      ).rejects.toThrow(/not configured/);
+    });
+
+    it("preserves idempotency keys across retries", async () => {
+      const { ctx } = setup();
+      const provision = vi.fn().mockResolvedValue({ status: "COMPLETED", incidentId: "I1", channelId: "C1" });
+      const provisionCtx = { ...ctx, provisioningWorkflow: { provision } };
+      await runIncidentJob(provisionCtx, {
+        key: "trigger-123",
+        op: "declare",
+        teamId: "T1",
+        params: { title: "outage", userId: "U1", idempotencyKey: "custom-key" },
+      });
+      expect(provision).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: "custom-key" }));
+
+      // Without custom key, it should derive one from the job key
+      await runIncidentJob(provisionCtx, {
+        key: "trigger-456",
+        op: "declare",
+        teamId: "T1",
+        params: { title: "outage", userId: "U1" },
+      });
+      expect(provision).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: "slack:T1:trigger-456" }));
+    });
   });
 });

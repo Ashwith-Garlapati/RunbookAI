@@ -12,6 +12,10 @@
 
 import { newCorrelationId, logger } from "../observability/logger.js";
 import { isNonRetryable } from "../domains/incident/IncidentPermissions.js";
+import {
+  ProvisioningRetryableError,
+  ProvisioningTerminalError,
+} from "../domains/incident/IncidentProvisioningWorkflow.js";
 import type { TeamId } from "../domains/incident/types.js";
 
 export interface NormalizedSlackEnvelope {
@@ -117,6 +121,20 @@ export function normalizeMention(params: {
   };
 }
 
+export function isTerminalJobError(err: unknown): boolean {
+  if (err instanceof ProvisioningTerminalError) {
+    return true;
+  }
+  return isNonRetryable(err);
+}
+
+export function retryDelayFor(err: unknown): number | null {
+  if (err instanceof ProvisioningRetryableError) {
+    return err.retryAfterMs ?? null;
+  }
+  return null;
+}
+
 export class SlackGateway {
   private readonly _queue: Array<{ job: GatewayJob; attempt: number }> = [];
   private _draining = false;
@@ -203,8 +221,8 @@ export class SlackGateway {
         const reason = error instanceof Error ? error.message : String(error);
         const attempts = claimed.attempts + 1;
         try {
-          if (!isNonRetryable(error) && attempts < this._maxAttempts) {
-            const delay = computeBackoff(attempts, isRateLimit(error));
+          if (!isTerminalJobError(error) && attempts < this._maxAttempts) {
+            const delay = computeBackoff(attempts, retryDelayFor(error) ?? isRateLimit(error));
             await this._store.reschedule(claimed.key, attempts, new Date(Date.now() + delay), reason);
           } else {
             await this._store.failTerminal(claimed.key, attempts, reason);
@@ -246,9 +264,9 @@ export class SlackGateway {
         });
       }
     } catch (error) {
-      const retryAfterMs = isRateLimit(error);
+      const retryAfterMs = retryDelayFor(error) ?? isRateLimit(error);
       // Permission denials and validation failures never heal — terminal now.
-      if (!isNonRetryable(error) && attempt < this._maxAttempts) {
+      if (!isTerminalJobError(error) && attempt < this._maxAttempts) {
         const delay = computeBackoff(attempt, retryAfterMs);
         logger.warn("SlackGateway", "JobRetry", { jobKey: job.key, attempt, delayMs: delay });
         await new Promise((r) => setTimeout(r, delay));
