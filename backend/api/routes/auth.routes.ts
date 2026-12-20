@@ -298,7 +298,7 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
       console.info("[AuthDebug] Supabase workspace-status identity shape", {
         identityCount: identities.length,
         providers: identities.map((identity) => identity.provider ?? "unknown"),
-        providerIdPresent: identities.map((identity) => Boolean(identity.provider_id)),
+        subjectPresent: identities.map((identity) => Boolean(identity.identity_data?.sub)),
         identityDataKeys: identities.map((identity) => Object.keys(identity.identity_data ?? {})),
         appMetadataProvider: user.app_metadata?.provider ?? null,
         appMetadataProviders: Array.isArray(user.app_metadata?.providers)
