@@ -127,6 +127,11 @@ describe("ConnectWorkspacePage", () => {
           slackInstallationConflict: false,
         });
       }
+      if (url.includes("/api/auth/resolve-workspaces")) {
+        return jsonResponse(200, {
+          workspaces: [{ teamId: "T123", teamName: "Acme Slack", connected: true }],
+        });
+      }
       return jsonResponse(404, {});
     });
 
@@ -186,6 +191,11 @@ describe("ConnectWorkspacePage", () => {
           workspaceId: "workspace-123",
           teamId: "T123",
           teamName: "Acme Slack",
+        });
+      }
+      if (url.includes("/api/auth/resolve-workspaces")) {
+        return jsonResponse(200, {
+          workspaces: [{ teamId: "T123", teamName: "Acme Slack", connected: true }],
         });
       }
       return jsonResponse(404, {});
