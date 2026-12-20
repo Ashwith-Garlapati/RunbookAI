@@ -996,6 +996,8 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
         }
 
         const members: SlackDirectoryMember[] = [];
+        let memberCount = 0;
+        let membersWithEmail = 0;
         let cursor: string | undefined;
 
         do {
@@ -1011,11 +1013,13 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
           }
 
           for (const member of page.members ?? []) {
+            memberCount += 1;
             const flags = member as typeof member & { is_app_user?: boolean };
             const memberId = member.id;
             const email = typeof member.profile?.email === "string"
               ? member.profile.email.trim().toLowerCase()
               : "";
+            if (email) membersWithEmail += 1;
 
             // Invitations require an email address. Exclude deactivated users,
             // bots, and app users from the human teammate picker.
@@ -1044,6 +1048,14 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
             ? nextCursor
             : undefined;
         } while (cursor);
+
+        // Slack may omit profile.email when users:read.email was not granted
+        // on an older installation. Do not silently show an empty directory.
+        if (memberCount > 0 && membersWithEmail === 0) {
+          throw Object.assign(new Error("Slack member email visibility is unavailable"), {
+            code: "slack_email_scope_unavailable",
+          });
+        }
 
         cached = {
           expiresAt: Date.now() + SLACK_DIRECTORY_CACHE_TTL_MS,
@@ -1125,7 +1137,11 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
       };
       const slackErrorCode = slackError?.data?.error ?? slackError?.code;
 
-      if (slackErrorCode === "missing_scope" || slackErrorCode === "missing_required_scope") {
+      if (
+        slackErrorCode === "missing_scope" ||
+        slackErrorCode === "missing_required_scope" ||
+        slackErrorCode === "slack_email_scope_unavailable"
+      ) {
         return res.status(409).json({
           error: "slack_directory_scope_missing",
           message: "Slack member suggestions need users:read and users:read.email. Reauthorize the RunbookAI Slack app, or enter an email manually.",
