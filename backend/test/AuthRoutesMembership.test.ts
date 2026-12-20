@@ -137,11 +137,17 @@ function mockSupabaseUser(overrides = {}) {
     id: "supabase-user-123",
     email: "user@example.com",
     email_confirmed_at: "2024-01-01T00:00:00Z",
-    user_metadata: {
-      "https://slack.com/team_id": "T123",
-      "https://slack.com/user_id": "U123",
-      "https://slack.com/team_name": "Test Workspace",
-    },
+    identities: [
+      {
+        provider: "slack_oidc",
+        provider_id: "U123",
+        identity_data: {
+          sub: "U123",
+          "https://slack.com/team_id": "T123",
+          "https://slack.com/team_name": "Test Workspace",
+        },
+      },
+    ],
     ...overrides,
   };
 }
@@ -393,7 +399,7 @@ describe("Auth Routes - Membership Resolution", () => {
         mockGetUser.mockResolvedValue({
           data: {
             user: mockSupabaseUser({
-              user_metadata: {}, // No Slack identity
+              identities: [], // No Slack identity
             }),
           },
           error: null,
@@ -404,7 +410,7 @@ describe("Auth Routes - Membership Resolution", () => {
         mockGetUser.mockResolvedValue({
           data: {
             user: mockSupabaseUser({
-              user_metadata: {},
+              identities: [],
               email_confirmed_at: null,
             }),
           },
@@ -676,7 +682,7 @@ describe("Auth Routes - Membership Resolution", () => {
         mockGetUser.mockResolvedValue({
           data: {
             user: mockSupabaseUser({
-              user_metadata: {}, // No Slack identity
+              identities: [], // No Slack identity
             }),
           },
           error: null,
@@ -903,7 +909,7 @@ describe("Auth Routes - Membership Resolution", () => {
 
     it("returns 400 when Slack identity missing from session", async () => {
       mockGetUser.mockResolvedValue({
-        data: { user: mockSupabaseUser({ user_metadata: {} }) },
+        data: { user: mockSupabaseUser({ identities: [] }) },
         error: null,
       });
 
@@ -919,7 +925,7 @@ describe("Auth Routes - Membership Resolution", () => {
   describe("POST /api/auth/workspace-integration-status", () => {
     it("returns the workspace-linked Slack installation for an email-authenticated member", async () => {
       mockGetUser.mockResolvedValue({
-        data: { user: mockSupabaseUser({ user_metadata: {} }) },
+        data: { user: mockSupabaseUser({ identities: [] }) },
         error: null,
       });
       mockWorkspaceModelFindOne.mockReturnValue(createLeanMock({
@@ -1036,7 +1042,7 @@ describe("Auth Routes - Membership Resolution", () => {
 
     it("requires a verified Slack OIDC identity", async () => {
       mockGetUser.mockResolvedValue({
-        data: { user: mockSupabaseUser({ user_metadata: {} }) },
+        data: { user: mockSupabaseUser({ identities: [] }) },
         error: null,
       });
 
@@ -1096,7 +1102,7 @@ describe("Auth Routes - Membership Resolution", () => {
   describe("POST /api/auth/slack/install-launch", () => {
     it("issues a one-time install URL to an email-authenticated active Owner or Admin", async () => {
       mockGetUser.mockResolvedValue({
-        data: { user: mockSupabaseUser({ user_metadata: {} }) },
+        data: { user: mockSupabaseUser({ identities: [] }) },
         error: null,
       });
       mockInstallationFindOne.mockReturnValue(createLeanMock(null));
