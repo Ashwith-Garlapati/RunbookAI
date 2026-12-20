@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import InstallationModel from "../../models/Installation.model.js";
 import SlackUserWorkspaceMembershipModel from "../../models/SlackUserWorkspaceMembership.model.js";
 import { decryptToken } from "../../slack/tokenCrypto.js";
+import { getSupabaseSlackIdentity } from "../../slack/supabaseSlackIdentity.js";
 import { WebClient } from "@slack/web-api";
 import { WorkspaceService } from "../../domains/workspace/WorkspaceService.js";
 import { WorkspaceInvitationService } from "../../domains/workspace/WorkspaceInvitationService.js";
@@ -291,10 +292,11 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
         return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
       }
 
-      // Derive Slack identity from the verified token claims — NOT from body
-      const meta = user.user_metadata ?? {};
-      const slackTeamId = meta["https://slack.com/team_id"];
-      const slackUserId = meta["https://slack.com/user_id"];
+      // Resolve the Slack identity from Supabase's verified provider identity.
+      // Slack OIDC stores the user ID as provider_id/sub and team ID as a custom claim.
+      const slackIdentity = getSupabaseSlackIdentity(user);
+      const slackTeamId = slackIdentity?.teamId;
+      const slackUserId = slackIdentity?.userId;
 
       if (!slackTeamId || !slackUserId) {
         return res.status(400).json({
@@ -316,7 +318,7 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
         appInstalled,
         linkedWorkspaceId: installation?.workspaceId ?? null,
         teamId: slackTeamId,
-        teamName: installation?.teamName ?? meta["https://slack.com/team_name"] ?? null,
+        teamName: installation?.teamName ?? slackIdentity?.teamName ?? null,
         redirectTo: connected ? "/workspace-selector" : "/organization-details",
       });
     } catch (err) {
@@ -341,9 +343,9 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
         return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
       }
 
-      const meta = user.user_metadata ?? {};
-      const slackTeamId = meta["https://slack.com/team_id"];
-      const slackUserId = meta["https://slack.com/user_id"];
+      const slackIdentity = getSupabaseSlackIdentity(user);
+      const slackTeamId = slackIdentity?.teamId;
+      const slackUserId = slackIdentity?.userId;
       const email = user.email ?? "";
 
       const workspaces: Array<{
@@ -515,9 +517,9 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
       }).lean();
 
       // Derive Slack identity from the verified token claims
-      const meta = user.user_metadata ?? {};
-      const slackTeamId = meta["https://slack.com/team_id"];
-      const slackUserId = meta["https://slack.com/user_id"];
+      const slackIdentity = getSupabaseSlackIdentity(user);
+      const slackTeamId = slackIdentity?.teamId;
+      const slackUserId = slackIdentity?.userId;
       const email = user.email ?? "";
 
       let eligible = false;
@@ -641,15 +643,9 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
         return res.status(403).json({ error: "forbidden", message: "You are not a member of this workspace" });
       }
 
-      const meta = user.user_metadata ?? {};
-      const identitySlackTeamId =
-        typeof meta["https://slack.com/team_id"] === "string"
-          ? meta["https://slack.com/team_id"]
-          : null;
-      const identitySlackTeamName =
-        typeof meta["https://slack.com/team_name"] === "string"
-          ? meta["https://slack.com/team_name"]
-          : null;
+      const slackIdentity = getSupabaseSlackIdentity(user);
+      const identitySlackTeamId = slackIdentity?.teamId ?? null;
+      const identitySlackTeamName = slackIdentity?.teamName ?? null;
 
       const workspaceInstallation = await InstallationModel.findOne({
         workspaceId: normalizedWorkspaceId,
@@ -716,11 +712,10 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
         return res.status(400).json({ error: "bad_request", message: "workspaceId is required" });
       }
 
-      const metadata = user.user_metadata ?? {};
-      const slackTeamId = metadata["https://slack.com/team_id"];
-      const slackUserId = metadata["https://slack.com/user_id"];
-      if (typeof slackTeamId !== "string" || !slackTeamId.trim() ||
-          typeof slackUserId !== "string" || !slackUserId.trim()) {
+      const slackIdentity = getSupabaseSlackIdentity(user);
+      const slackTeamId = slackIdentity?.teamId;
+      const slackUserId = slackIdentity?.userId;
+      if (!slackTeamId || !slackUserId) {
         return res.status(400).json({
           error: "slack_identity_missing",
           message: "Connect your Slack account before linking an existing installation",
@@ -801,7 +796,7 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
         connected: true,
         workspaceId,
         teamId: slackTeamId,
-        teamName: linked.teamName ?? metadata["https://slack.com/team_name"] ?? null,
+        teamName: linked.teamName ?? slackIdentity?.teamName ?? null,
       });
     } catch (error: any) {
       if (error?.code === 11000) {
@@ -876,12 +871,8 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
       // installation step to that verified team so sign-in and installation
       // cannot accidentally target different workspaces. Email-authenticated
       // users have no Slack team claim and can choose a workspace in OAuth.
-      const metadata = user.user_metadata ?? {};
-      const rawExpectedSlackTeamId = metadata["https://slack.com/team_id"];
-      const expectedSlackTeamId =
-        typeof rawExpectedSlackTeamId === "string" && rawExpectedSlackTeamId.trim()
-          ? rawExpectedSlackTeamId.trim()
-          : undefined;
+      const slackIdentity = getSupabaseSlackIdentity(user);
+      const expectedSlackTeamId = slackIdentity?.teamId ?? undefined;
 
       if (expectedSlackTeamId) {
         const teamInstallation = await InstallationModel.findOne({
