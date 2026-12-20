@@ -1097,7 +1097,10 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
         excludedEmails.add(user.email.trim().toLowerCase());
       }
       for (const invitation of invitations) {
-        if (invitation.status === WorkspaceInvitationStatus.Pending) {
+        if (
+          invitation.status === WorkspaceInvitationStatus.Pending ||
+          invitation.status === WorkspaceInvitationStatus.Accepted
+        ) {
           excludedEmails.add(invitation.email.trim().toLowerCase());
         }
       }
