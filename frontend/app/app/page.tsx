@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 import { getBackendUrl } from "@/lib/workspaceResolution";
@@ -56,7 +56,7 @@ function Symbol({ children, className = "" }: { children: string; className?: st
   return <span aria-hidden="true" className={`material-symbols-outlined ${className}`}>{children}</span>;
 }
 
-function Panel({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+function Panel({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <section className={`rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low ${className}`}>{children}</section>;
 }
 
