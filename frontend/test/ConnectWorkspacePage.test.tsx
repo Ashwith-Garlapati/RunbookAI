@@ -100,6 +100,26 @@ describe("ConnectWorkspacePage", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("uses Slack OAuth sign-in rather than manual identity linking when a Supabase session already exists", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(400, {
+      error: "slack_identity_missing",
+      message: "Session does not carry a Slack identity",
+    }));
+
+    render(<ConnectWorkspacePage />);
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /continue with slack/i }));
+
+    expect(mockAuth.signInWithOAuth).toHaveBeenCalledWith({
+      provider: "slack_oidc",
+      options: {
+        redirectTo: `${window.location.origin}/auth/callback?next=%2Fconnect-workspace`,
+      },
+    });
+    expect(mockAuth.linkIdentity).not.toHaveBeenCalled();
+  });
+
   it("creates the workspace only after verified Slack authentication and advances when already connected", async () => {
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
       if (url.includes("/api/auth/workspace-status")) {
