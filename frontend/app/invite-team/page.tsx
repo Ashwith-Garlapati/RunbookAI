@@ -327,7 +327,9 @@ export default function InviteTeamPage() {
                   onChange={(event) => {
                     setEmail(event.target.value);
                     setShowSlackSuggestions(true);
+                    setSlackSuggestions([]);
                     setSlackSuggestionsError(null);
+                    setError(null);
                   }}
                   onBlur={(event) => {
                     const nextTarget = event.relatedTarget;
