@@ -2,29 +2,7 @@ import { describe, expect, it } from "vitest";
 import { getSupabaseSlackIdentity } from "../slack/supabaseSlackIdentity.js";
 
 describe("getSupabaseSlackIdentity", () => {
-  it("reads the Slack user ID from provider_id and team ID from identity_data", () => {
-    expect(
-      getSupabaseSlackIdentity({
-        identities: [
-          {
-            provider: "slack_oidc",
-            provider_id: "U123456",
-            identity_data: {
-              sub: "U123456",
-              "https://slack.com/team_id": "T123456",
-              "https://slack.com/team_name": "Acme",
-            },
-          },
-        ],
-      }),
-    ).toEqual({
-      teamId: "T123456",
-      userId: "U123456",
-      teamName: "Acme",
-    });
-  });
-
-  it("supports the OIDC subject when provider_id is unavailable", () => {
+  it("reads Slack provider_id and the nested team ID custom claim", () => {
     expect(
       getSupabaseSlackIdentity({
         identities: [
@@ -32,7 +10,10 @@ describe("getSupabaseSlackIdentity", () => {
             provider: "slack_oidc",
             identity_data: {
               sub: "U123456",
-              "https://slack.com/team_id": "T123456",
+              provider_id: "U123456",
+              custom_claims: {
+                "https://slack.com/team_id": "T123456",
+              },
             },
           },
         ],
@@ -44,14 +25,57 @@ describe("getSupabaseSlackIdentity", () => {
     });
   });
 
-  it("supports existing legacy Slack identity records", () => {
+  it("uses the OIDC subject when identity_data.provider_id is unavailable", () => {
+    expect(
+      getSupabaseSlackIdentity({
+        identities: [
+          {
+            provider: "slack_oidc",
+            identity_data: {
+              sub: "U123456",
+              custom_claims: {
+                "https://slack.com/team_id": "T123456",
+              },
+            },
+          },
+        ],
+      }),
+    ).toEqual({
+      teamId: "T123456",
+      userId: "U123456",
+      teamName: null,
+    });
+  });
+
+  it("reads a team name when supplied in custom_claims", () => {
+    expect(
+      getSupabaseSlackIdentity({
+        identities: [
+          {
+            provider: "slack_oidc",
+            identity_data: {
+              provider_id: "U123456",
+              custom_claims: {
+                "https://slack.com/team_id": "T123456",
+                "https://slack.com/team_name": "Acme",
+              },
+            },
+          },
+        ],
+      })?.teamName,
+    ).toBe("Acme");
+  });
+
+  it("supports legacy flat custom claims", () => {
     expect(
       getSupabaseSlackIdentity({
         identities: [
           {
             provider: "slack",
-            provider_id: "U123456",
-            identity_data: { "https://slack.com/team_id": "T123456" },
+            identity_data: {
+              provider_id: "U123456",
+              "https://slack.com/team_id": "T123456",
+            },
           },
         ],
       }),
@@ -68,10 +92,11 @@ describe("getSupabaseSlackIdentity", () => {
         identities: [
           {
             provider: "google",
-            provider_id: "google-user",
             identity_data: {
               sub: "google-user",
-              "https://slack.com/team_id": "T123456",
+              custom_claims: {
+                "https://slack.com/team_id": "T123456",
+              },
             },
           },
         ],
@@ -85,8 +110,10 @@ describe("getSupabaseSlackIdentity", () => {
         identities: [
           {
             provider: "slack_oidc",
-            provider_id: "U123456",
-            identity_data: { sub: "U123456" },
+            identity_data: {
+              provider_id: "U123456",
+              sub: "U123456",
+            },
           },
         ],
       }),
@@ -99,7 +126,11 @@ describe("getSupabaseSlackIdentity", () => {
         identities: [
           {
             provider: "slack_oidc",
-            identity_data: { "https://slack.com/team_id": "T123456" },
+            identity_data: {
+              custom_claims: {
+                "https://slack.com/team_id": "T123456",
+              },
+            },
           },
         ],
       }),
