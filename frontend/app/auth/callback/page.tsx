@@ -30,9 +30,11 @@ export default function AuthCallback() {
       if (cancelled) return;
       setStatus("success");
       setMessage(
-        destination === "/organization-details"
-          ? "Authentication complete. Let's create your RunbookAI workspace…"
-          : "Sign-in complete. Taking you to your workspace…",
+        destination === "/connect-workspace"
+          ? "Slack sign-in complete. Checking your workspace connection…"
+          : destination === "/organization-details"
+            ? "Authentication complete. Let's create your RunbookAI workspace…"
+            : "Sign-in complete. Taking you to your workspace…",
       );
       router.replace(destination);
     };
