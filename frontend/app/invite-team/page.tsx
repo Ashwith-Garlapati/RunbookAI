@@ -182,7 +182,7 @@ export default function InviteTeamPage() {
     if (!workspaceId || !accessToken || submitting) return;
 
     const normalizedEmail = email.trim();
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(normalizedEmail)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       setError("Enter a valid email address.");
       return;
     }
