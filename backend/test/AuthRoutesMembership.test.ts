@@ -20,6 +20,8 @@ process.env.SLACK_REDIRECT_URI = "https://test.com";
 // Hoisted mocks - these run before imports
 const mockGetUser = vi.hoisted(() => vi.fn());
 const mockLookupByEmail = vi.hoisted(() => vi.fn());
+const mockUsersList = vi.hoisted(() => vi.fn());
+const mockAuthTest = vi.hoisted(() => vi.fn());
 const mockDecryptToken = vi.hoisted(() => vi.fn().mockReturnValue("xoxb-decrypted-token"));
 const mockInstallationFindOne = vi.hoisted(() => vi.fn());
 const mockInstallationFindOneAndUpdate = vi.hoisted(() => vi.fn());
@@ -31,6 +33,8 @@ const mockWorkspaceSlugAvailable = vi.hoisted(() => vi.fn());
 const mockWorkspaceCreateWithOwner = vi.hoisted(() => vi.fn());
 const mockWorkspaceModelFindOne = vi.hoisted(() => vi.fn());
 const mockWorkspaceMembershipModelFindOne = vi.hoisted(() => vi.fn());
+const mockWorkspaceMembershipModelFind = vi.hoisted(() => vi.fn());
+const mockSlackWorkspaceMembershipFind = vi.hoisted(() => vi.fn());
 const mockCreateSlackInstallLaunchUrl = vi.hoisted(() => vi.fn());
 const mockInvitationCreate = vi.hoisted(() => vi.fn());
 const mockInvitationList = vi.hoisted(() => vi.fn());
@@ -40,8 +44,12 @@ const mockInvitationModelFindOne = vi.hoisted(() => vi.fn());
 
 const MockWebClient = vi.hoisted(() => {
   return class MockWebClient {
+    auth = {
+      test: mockAuthTest,
+    };
     users = {
       lookupByEmail: mockLookupByEmail,
+      list: mockUsersList,
     };
     constructor() {}
   };
@@ -88,6 +96,7 @@ vi.mock("../models/Workspace.model.js", () => ({
 vi.mock("../models/WorkspaceMembership.model.js", () => ({
   WorkspaceMembershipModel: {
     findOne: mockWorkspaceMembershipModelFindOne,
+    find: mockWorkspaceMembershipModelFind,
   },
 }));
 
@@ -113,6 +122,7 @@ vi.mock("../integrations/workspaceInvitationEmail.js", () => ({
 vi.mock("../models/SlackUserWorkspaceMembership.model.js", () => ({
   default: {
     findOne: mockMembershipFindOne,
+    find: mockSlackWorkspaceMembershipFind,
     findOneAndUpdate: mockMembershipFindOneAndUpdate,
     findOneAndDelete: vi.fn(),
     updateOne: mockMembershipUpdateOne,
@@ -179,8 +189,21 @@ describe("Auth Routes - Membership Resolution", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
 
-    // Setup default Supabase mock
+    // Setup default Supabase and Slack API mocks
     mockGetUser.mockResolvedValue({ data: { user: mockSupabaseUser() }, error: null });
+    mockAuthTest.mockResolvedValue({ ok: true, team_id: "T123" });
+    mockUsersList.mockResolvedValue({
+      ok: true,
+      members: [
+        { id: "U123", name: "current-user", profile: { email: "user@example.com", real_name: "Current User" } },
+        { id: "UPENDING", name: "pending-user", profile: { email: "new.pending@example.com", real_name: "New Pending User" } },
+        { id: "UJOINED", name: "joined-user", profile: { email: "new.joined@example.com", real_name: "New Joined User" } },
+        { id: "UNEW", name: "new-member", profile: { email: "new.member@example.com", real_name: "New Member", image_48: "https://cdn.example.com/new-member.png" } },
+        { id: "UBOT", name: "new-bot", is_bot: true, profile: { email: "new.bot@example.com", real_name: "New Bot" } },
+        { id: "UDELETED", name: "new-deleted", deleted: true, profile: { email: "new.deleted@example.com", real_name: "New Deleted" } },
+      ],
+      response_metadata: { next_cursor: "" },
+    });
 
     // Setup default InstallationModel mocks - need to return object with .lean()
     mockInstallationFindOne.mockReturnValue(createLeanMock(mockInstallation()));
@@ -205,6 +228,12 @@ describe("Auth Routes - Membership Resolution", () => {
       role: "owner",
       status: "active",
     }));
+    mockWorkspaceMembershipModelFind.mockReturnValue(createLeanMock([
+      { userId: "workspace-member-456" },
+    ]));
+    mockSlackWorkspaceMembershipFind.mockReturnValue(createLeanMock([
+      { slackUserId: "UJOINED" },
+    ]));
     mockCreateSlackInstallLaunchUrl.mockResolvedValue("https://backend.example/slack/install/workspace/one-time-token");
     const invitationDate = new Date("2026-12-20T00:00:00.000Z");
     mockInvitationCreate.mockImplementation(async (params: any) => ({
@@ -1190,6 +1219,71 @@ describe("Auth Routes - Membership Resolution", () => {
   });
 
   describe("Workspace invitation endpoints", () => {
+    it("returns matching Slack members and excludes the inviter, existing members, pending invitees, bots, and deleted users", async () => {
+      const response = await request(app)
+        .get("/api/auth/workspaces/workspace-123/slack-members")
+        .query({ q: "new" })
+        .set("Authorization", "Bearer valid-token");
+
+      expect(response.status).toBe(200);
+      expect(response.body.members).toEqual([{
+        id: "UNEW",
+        name: "New Member",
+        email: "new.member@example.com",
+        avatarUrl: "https://cdn.example.com/new-member.png",
+      }]);
+      expect(mockDecryptToken).toHaveBeenCalledWith("enc:xoxb-test-token");
+      expect(mockAuthTest).toHaveBeenCalledOnce();
+      expect(mockUsersList).toHaveBeenCalledWith({ limit: 200 });
+      expect(mockSlackWorkspaceMembershipFind).toHaveBeenCalledWith(expect.objectContaining({
+        teamId: "T123",
+        supabaseUserId: { $in: ["workspace-member-456"] },
+        slackUserActive: true,
+      }));
+    });
+
+    it("requires a verified Supabase session before searching the Slack directory", async () => {
+      mockGetUser.mockResolvedValue({ data: { user: null }, error: new Error("bad token") });
+
+      const response = await request(app)
+        .get("/api/auth/workspaces/workspace-123/slack-members")
+        .query({ q: "alex" });
+
+      expect(response.status).toBe(401);
+      expect(mockAuthTest).not.toHaveBeenCalled();
+      expect(mockUsersList).not.toHaveBeenCalled();
+    });
+
+    it("does not expose Slack directory results to a non-manager", async () => {
+      const { WorkspaceAccessDeniedError } = await import("../domains/workspace/WorkspaceErrors.js");
+      mockInvitationList.mockRejectedValueOnce(
+        new WorkspaceAccessDeniedError("Only workspace Owners and Admins can manage invitations"),
+      );
+
+      const response = await request(app)
+        .get("/api/auth/workspaces/workspace-123/slack-members")
+        .query({ q: "alex" })
+        .set("Authorization", "Bearer valid-token");
+
+      expect(response.status).toBe(403);
+      expect(mockUsersList).not.toHaveBeenCalled();
+    });
+
+    it("reports missing Slack directory scopes without breaking manual email invitations", async () => {
+      mockUsersList.mockRejectedValueOnce({
+        data: { error: "missing_scope" },
+        message: "missing_scope",
+      });
+
+      const response = await request(app)
+        .get("/api/auth/workspaces/workspace-123/slack-members")
+        .query({ q: "alex" })
+        .set("Authorization", "Bearer valid-token");
+
+      expect(response.status).toBe(409);
+      expect(response.body.error).toBe("slack_directory_scope_missing");
+    });
+
     it("creates an Admin or Member invitation for the verified Owner and returns a copyable URL", async () => {
       const response = await request(app)
         .post("/api/auth/workspaces/workspace-123/invitations")
