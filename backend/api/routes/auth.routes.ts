@@ -697,6 +697,128 @@ function createAuthRouter(dependencies: AuthRouteDependencies = {}): Router {
   });
 
   /**
+   * POST /api/auth/slack/link-existing-installation
+   *
+   * Connects a Slack app installation that already exists in the authenticated
+   * user's verified Slack workspace. The client cannot choose the Slack team:
+   * it is derived from the Supabase-verified Slack OIDC identity.
+   */
+  router.post("/slack/link-existing-installation", async (req, res) => {
+    try {
+      const user = await verifyUser(req);
+      if (!user) {
+        return res.status(401).json({ error: "unauthorized", message: "Invalid or missing token" });
+      }
+
+      const body = req.body as { workspaceId?: unknown } | undefined;
+      const workspaceId = typeof body?.workspaceId === "string" ? body.workspaceId.trim() : "";
+      if (!workspaceId) {
+        return res.status(400).json({ error: "bad_request", message: "workspaceId is required" });
+      }
+
+      const metadata = user.user_metadata ?? {};
+      const slackTeamId = metadata["https://slack.com/team_id"];
+      const slackUserId = metadata["https://slack.com/user_id"];
+      if (typeof slackTeamId !== "string" || !slackTeamId.trim() ||
+          typeof slackUserId !== "string" || !slackUserId.trim()) {
+        return res.status(400).json({
+          error: "slack_identity_missing",
+          message: "Connect your Slack account before linking an existing installation",
+        });
+      }
+
+      const workspace = await WorkspaceModel.findOne({
+        _id: workspaceId,
+        status: WorkspaceStatus.Active,
+      }).lean();
+      if (!workspace) {
+        return res.status(404).json({ error: "workspace_not_found", message: "Workspace not found" });
+      }
+
+      const membership = await WorkspaceMembershipModel.findOne({
+        workspaceId,
+        userId: user.id,
+        status: WorkspaceMembershipStatus.Active,
+        role: { $in: [WorkspaceRole.Owner, WorkspaceRole.Admin] },
+      }).lean();
+      if (!membership) {
+        return res.status(403).json({
+          error: "forbidden",
+          message: "Only workspace Owners and Admins can connect Slack",
+        });
+      }
+
+      const installation = await InstallationModel.findOne({ teamId: slackTeamId }).lean();
+      if (!installation?.botToken) {
+        return res.status(404).json({
+          error: "slack_app_not_installed",
+          message: "RunbookAI is not installed in your Slack workspace yet",
+        });
+      }
+
+      if (installation.workspaceId && installation.workspaceId !== workspaceId) {
+        return res.status(409).json({
+          error: "slack_team_already_linked",
+          message: "This Slack workspace is already linked to a different RunbookAI workspace.",
+        });
+      }
+
+      const workspaceInstallation = await InstallationModel.findOne({ workspaceId }).lean();
+      if (workspaceInstallation && workspaceInstallation.teamId !== slackTeamId) {
+        return res.status(409).json({
+          error: "workspace_slack_already_linked",
+          message: "This RunbookAI workspace is already linked to a different Slack workspace.",
+        });
+      }
+
+      // Atomically claim only an unlinked installation (or accept an existing
+      // link to this same workspace). Unique indexes enforce the one-to-one map.
+      const linked = await InstallationModel.findOneAndUpdate(
+        {
+          teamId: slackTeamId,
+          botToken: { $exists: true, $ne: null },
+          $or: [
+            { workspaceId: { $exists: false } },
+            { workspaceId: null },
+            { workspaceId },
+          ],
+        },
+        { $set: { workspaceId } },
+        { new: true, runValidators: true },
+      ).lean();
+
+      if (!linked) {
+        const latest = await InstallationModel.findOne({ teamId: slackTeamId }).lean();
+        return res.status(409).json({
+          error: "slack_team_already_linked",
+          message: latest?.workspaceId && latest.workspaceId !== workspaceId
+            ? "This Slack workspace is already linked to a different RunbookAI workspace."
+            : "The Slack installation changed while it was being connected. Please try again.",
+        });
+      }
+
+      return res.status(200).json({
+        connected: true,
+        workspaceId,
+        teamId: slackTeamId,
+        teamName: linked.teamName ?? metadata["https://slack.com/team_name"] ?? null,
+      });
+    } catch (error: any) {
+      if (error?.code === 11000) {
+        return res.status(409).json({
+          error: "workspace_slack_already_linked",
+          message: "This Slack installation is already linked to another RunbookAI workspace.",
+        });
+      }
+      console.error("link existing Slack installation error:", error);
+      return res.status(500).json({
+        error: "internal_error",
+        message: "Unable to link the existing Slack installation",
+      });
+    }
+  });
+
+  /**
    * POST /api/auth/slack/install-launch
    *
    * Issues a short-lived, single-use backend URL for starting Bolt's standard
