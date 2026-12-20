@@ -83,7 +83,9 @@ export default function ConnectWorkspacePage() {
   const [authenticating, setAuthenticating] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const bootstrapStarted = useRef(false);
+  // Refs keep the installation action stable across state updates. In
+  // particular, changing `installing` must not restart the bootstrap effect.
+  const installingRef = useRef(false);
 
   const startSlackAuthentication = useCallback(async () => {
     if (authenticating) return;
@@ -113,7 +115,8 @@ export default function ConnectWorkspacePage() {
   }, [authenticating]);
 
   const startSlackInstallation = useCallback(async (token: string, id: string) => {
-    if (installing) return;
+    if (installingRef.current) return;
+    installingRef.current = true;
     setInstalling(true);
     setError(null);
 
@@ -134,17 +137,20 @@ export default function ConnectWorkspacePage() {
 
       if (response.status === 401) {
         setNeedsSlackAuth(true);
+        installingRef.current = false;
         setInstalling(false);
         return;
       }
       if (response.status === 409) {
         setSlackInstallationConflict(true);
         setError(payload.message ?? "This Slack workspace is already linked to another RunbookAI workspace.");
+        installingRef.current = false;
         setInstalling(false);
         return;
       }
       if (!response.ok || typeof payload.installUrl !== "string") {
         setError(payload.message ?? "Unable to start the RunbookAI Slack installation. Please try again.");
+        installingRef.current = false;
         setInstalling(false);
         return;
       }
@@ -157,13 +163,12 @@ export default function ConnectWorkspacePage() {
     } catch (installError) {
       console.error("RunbookAI Slack installation launch failed:", installError);
       setError("Unable to reach Slack. Check your connection and try the installation again.");
+      installingRef.current = false;
       setInstalling(false);
     }
-  }, [installing]);
+  }, []);
 
   useEffect(() => {
-    if (bootstrapStarted.current) return;
-    bootstrapStarted.current = true;
     let cancelled = false;
 
     const bootstrap = async () => {
